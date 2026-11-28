@@ -1,7 +1,7 @@
 export const meta = {
   id: 'huangguoac',
   name: '黄果漫剧',
-  version: '0.1.1',
+  version: '0.1.2',
   protocol: 1,
   kind: 'source',
   description: '黄果漫剧（huangguoac.net 为官方地址发布页，内容在 huangguoac.com 及其镜像）：AI 成人短剧、里番动漫、日漫、韩漫。每集页面的 SSR 里直接内嵌带签名的 HLS 地址，游客即可播放，不用登录也不消耗金币，一部作品的全部集数都能直接看。',
@@ -349,12 +349,18 @@ export default function (hg) {
               id: 'main',
               label: '正片',
               kind: 'main',
-              episodes: d.episodes.map((n, i) => ({
-                id: String(n),
-                index: i + 1,
-                episodeNumber: n,
-                label: `第${n}集`,
-              })),
+              // index 必须从 1 开始：写成 0 会被宿主当成无效序号丢掉首项。
+              // 站点不给每集单独的图，用作品封面兜底，避免分集列表出现空白格。
+              episodes: d.episodes.map((n, i) => {
+                const ep = {
+                  id: String(n),
+                  index: i + 1,
+                  episodeNumber: n,
+                  label: `第${n}集`,
+                };
+                if (d.cover) ep.thumbnail = d.cover;
+                return ep;
+              }),
             },
           ],
         };

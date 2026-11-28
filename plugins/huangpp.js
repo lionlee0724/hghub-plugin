@@ -1,7 +1,7 @@
 export const meta = {
   id: 'huangpp',
   name: '黄泡泡',
-  version: '0.2.0',
+  version: '0.2.1',
   protocol: 1,
   kind: 'source',
   description: '黄泡泡（huangpaopao.club）：二次元里番/同人/3D 动画。游客即可拿到每部作品完整的 HLS 播放地址（站点自行签发 CDN 票据），不需要登录、不消耗金币；合集型作品按站点的 collectionMembers 还原全部集数。首页分区、分类翻页、关键词搜索齐备。注意：短剧（/drama/）第 2 集起要金币，插件只收影集。',
@@ -311,7 +311,12 @@ export default function (hg) {
     for (const raw of mem) {
       const mid = String((raw && raw.id) != null ? raw.id : '').trim();
       if (!/^\d+$/.test(mid)) continue;
-      out.push({ id: mid, title: String((raw && raw.title) || '').trim() });
+      out.push({
+        id: mid,
+        title: String((raw && raw.title) || '').trim(),
+        // 合集里每一集都有自己的封面（和列表封面同一套 XOR 混淆，imgRef 会带变换）。
+        cover: String((raw && raw.coverImg) || '').trim(),
+      });
     }
     if (out.length) return out;
     // 没有合集信息时按单集处理：优先用站点选中的视频 id。
@@ -466,12 +471,17 @@ export default function (hg) {
               // index 必须从 1 开始：写成 0 会被宿主当成无效序号丢掉首项。
               episodes: d.episodes.map((e, i) => {
                 const number = episodeNumberOf(e.title, i + 1);
-                return {
+                const ep = {
                   id: e.id,
                   index: i + 1,
                   episodeNumber: number,
                   label: multi ? `第${number}集` : '全集',
                 };
+                // 分集缩略图：站点给每集单独的封面就用它，否则沿用作品封面，
+                // 免得宿主在分集列表里显示空白格。
+                const thumb = e.cover ? imgRef(e.cover) : d.cover;
+                if (thumb) ep.thumbnail = thumb;
+                return ep;
               }),
             },
           ],

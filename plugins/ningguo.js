@@ -8,7 +8,7 @@
 export const meta = {
   id: 'ningguo',
   name: '柠果',
-  version: '0.1.2',
+  version: '0.1.3',
   protocol: 1,
   description: '柠果（toptv15.cyou）：MacCMS 页面站，分类、列表、搜索、详情与 m3u8 直连播放。',
   author: 'lionlee0724',
@@ -134,11 +134,17 @@ export default function (hg) {
     fail('UPSTREAM_ERROR', hint ? '站点返回验证页：' + hint : '接口无响应');
   }
 
+  // 图床 img.uyjthen.com 的证书 CN 与主机名不符，HTTPS 一律 ERR_TLS_CERT_ALTNAME_INVALID；
+  // 同一路径走 HTTP 正常返回 image/jpeg。站点自身是 HTTPS，封面单独降级到 http。
+  function downgradeImageHost(url) {
+    return String(url).replace(/^https:\/\/img\.uyjthen\.com\//i, 'http://img.uyjthen.com/');
+  }
+
   function absUrl(href) {
     const raw = str(href);
     if (!raw) return '';
-    if (/^https?:\/\//i.test(raw)) return raw;
-    if (raw.startsWith('//')) return 'https:' + raw;
+    if (/^https?:\/\//i.test(raw)) return downgradeImageHost(raw);
+    if (raw.startsWith('//')) return downgradeImageHost('https:' + raw);
     return raw.startsWith('/') ? origin() + raw : origin() + '/' + raw;
   }
 

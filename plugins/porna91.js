@@ -1,7 +1,7 @@
 export const meta = {
   id: 'porna91',
   name: '91Porna',
-  version: '1.0.2',
+  version: '1.0.4',
   protocol: 1,
   description: '91Porna（91porna.com）：12 个榜单分类、搜索、详情与 HLS 播放（播放接口 + CDN 鉴权头）。',
   author: 'community',
@@ -30,12 +30,29 @@ const CATEGORIES = [
 // 站点图片是加密的：路径含 /upload_01/ 等目录的，内容是 AES-128-CBC（与 911爆料网、黄果短剧同一套密钥，实测解出 JPEG）
 const IMG_KEY_B64 = 'ZjVkOTY1ZGY3NTMzNjI3MA==';
 const IMG_IV_B64 = 'OTdiNjAzOTRhYmMyZmJlMQ==';
+// 详情页偶尔走另一个图床 expose.eisees.com，该域已失效（200 但正文 0 字节）。
+// 同一份文件在 pic.qnlycc.cn 上还在，换主机即可，路径与文件名完全一致。
+const DEAD_IMAGE_HOSTS = ['expose.eisees.com'];
+
 function imgRef(url) {
   if (!url) return undefined;
-  let path = '';
-  try { path = new URL(url).pathname; } catch (_) { return url; }
-  if (!/\/(upload_01|upload|uploads|xiao|hc237|upload-images)\//.test(path)) return url;
-  return { url: url, transform: { type: 'aes-cbc', key: IMG_KEY_B64, iv: IMG_IV_B64, padding: 'pkcs7' } };
+  let u;
+  try { u = new URL(url); } catch (_) { return url; }
+  const host = u.hostname.toLowerCase();
+
+  let abs = url;
+  if (DEAD_IMAGE_HOSTS.indexOf(host) >= 0) {
+    abs = 'https://pic.qnlycc.cn' + u.pathname + (u.search || '');
+    // 失效域名带的签名是给旧主机签的，换主机后要去掉，避免图床按无效签名拒答。
+    abs = abs.replace(/([?&])auth=[^&]*/i, '$1').replace(/[?&]$/, '');
+  }
+
+  let host2 = '';
+  try { host2 = new URL(abs).hostname.toLowerCase(); } catch (_) { return abs; }
+  // 图床会换域名、也会换路径（/upload_01/、/hc194/dcc-file/、/img.av/… 都在同一台机上），
+  // 唯一稳定的判据是 pic.* 这个主机前缀；按路径判断会漏掉一半封面。
+  if (host2.indexOf('pic.') !== 0) return abs;
+  return { url: abs, transform: { type: 'aes-cbc', key: IMG_KEY_B64, iv: IMG_IV_B64, padding: 'pkcs7' } };
 }
 
 export default function (hg) {

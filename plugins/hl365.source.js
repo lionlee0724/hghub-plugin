@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hl365.source',
   name: '黑料不打烊',
-  version: '1.0.1',
+  version: '1.0.2',
   protocol: 1,
   kind: 'source',
   description:
@@ -32,8 +32,9 @@ const RESERVED_SLUGS = new Set([
   'category', 'author', 'back-home', 'weixin', 'join', 'dh', 'contribute',
 ]);
 
-// 图床 pic.biacea.cn 上挂的不是图片本体，是 AES-128-CBC 密文，直接给地址宿主拿到一坨
-// 二进制。密钥跟 heiliao 那条同源，解出来是 710×240 的 JPEG/PNG。
+// 图床（pic.biacea.cn，已换到 pic.vojggi.cn）上挂的不是图片本体，是 AES-128-CBC 密文，
+// 直接给地址宿主拿到一坨二进制。密钥跟 heiliao 那条同源，解出来是 710×240 的 JPEG/PNG。
+// 按 pic.* 前缀判断，不要写死具体域名——站点换域名后写死的版本会让整页封面变空白。
 const IMG_KEY_B64 = 'ZjVkOTY1ZGY3NTMzNjI3MA==';
 const IMG_IV_B64 = 'OTdiNjAzOTRhYmMyZmJlMQ==';
 
@@ -78,6 +79,13 @@ function shortBadge(text) {
 }
 
 // 图床地址一律走解密变换；站点自己的主题图（/usr/themes/）是明文，imageOf 已经滤掉。
+// 加密封面图床的主机判据：pic.* 前缀，不写死具体域名。
+function isCryptoCover(url) {
+  let host = '';
+  try { host = new URL(url).hostname.toLowerCase(); } catch (_) { return false; }
+  return host.indexOf('pic.') === 0;
+}
+
 function coverRef(url) {
   if (!url) return null;
   return {
@@ -134,7 +142,7 @@ export default function (hg) {
         ''
     );
     // 只对图床地址加解密变换，主题自带的 png 是明文。
-    if (cover && /pic\.biacea\.cn/i.test(cover)) {
+    if (cover && isCryptoCover(cover)) {
       const ref = coverRef(cover);
       if (ref) item.cover = ref;
     } else if (cover) {
@@ -295,7 +303,7 @@ export default function (hg) {
             (img && img.attr('z-image-loader-url')) ||
             ''
         );
-        if (cover && /pic\.biacea\.cn/i.test(cover)) {
+        if (cover && isCryptoCover(cover)) {
           const ref = coverRef(cover);
           if (ref) detail.cover = ref;
         } else if (cover) {

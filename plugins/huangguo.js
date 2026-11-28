@@ -1,7 +1,7 @@
 export const meta = {
   id: 'huangguo',
   name: '黄果短剧',
-  version: '1.1.0',
+  version: '1.1.1',
   protocol: 1,
   description: '黄果短剧（huangguoai.com）：首页、分类、榜单、搜索、详情、HLS 播放与图文。封面走站点公开的 AES-CBC 图床协议。',
   author: 'community',
@@ -19,7 +19,9 @@ const SITE = 'https://huangguoai.com';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
 // 站点 /static/web/js/plugins/crypto-image-protocol.js 下发的图床协议：
-// AES-CBC、无填充，key/iv 为 16 字节 ASCII，接口要的是 Base64（宿主自行解码）。
+// AES-128-CBC + PKCS7 填充，key/iv 为 16 字节 ASCII，接口要的是 Base64（宿主自行解码）。
+// 注意：padding 必须写 pkcs7。写 none 会把填充字节留在 JPEG 尾部（如 0f0f0f0f），
+// 宿主可能因此判定图片不完整而不渲染。
 const IMAGE_KEY_ASCII = 'f5d965df75336270';
 const IMAGE_IV_ASCII = '97b60394abc2fbe1';
 // 图床换过域名，按前缀识别比硬编码域名稳；已知历史域名一并列出。
@@ -168,7 +170,7 @@ export default function (hg) {
     }
     if (!imageHost(host)) return url;
     const c = imageCryptoParams();
-    return { url, transform: { type: 'aes-cbc', key: c.key, iv: c.iv, padding: 'none' } };
+    return { url, transform: { type: 'aes-cbc', key: c.key, iv: c.iv, padding: 'pkcs7' } };
   }
 
   // ---- 数据映射 ------------------------------------------------------------

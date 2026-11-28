@@ -8,7 +8,7 @@
 export const meta = {
   id: 'miguo',
   name: '米果',
-  version: '0.1.2',
+  version: '0.1.3',
   protocol: 1,
   description: '米果（dmxq40.com）：MacCMS 页面站，分类、列表、搜索、详情与 m3u8 直连播放。',
   author: 'lionlee0724',
@@ -135,8 +135,20 @@ export default function (hg) {
     fail('UPSTREAM_ERROR', hint ? '站点返回验证页：' + hint : '接口无响应');
   }
 
+  // 接口返回的图片地址里带 HTML 实体（gimg 代理那种 &amp;n=0&amp;g=0n 的写法），
+  // 不还原就拼成非法 URL，图床直接回 400 invalid input，整页封面空白。
+  function unescapeUrl(raw) {
+    return String(raw)
+      .replace(/&amp;/gi, '&')
+      .replace(/&#0*38;/g, '&')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#0*39;/g, "'")
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>');
+  }
+
   function absUrl(href) {
-    const raw = str(href);
+    const raw = unescapeUrl(str(href));
     if (!raw) return '';
     if (/^https?:\/\//i.test(raw)) return raw;
     if (raw.startsWith('//')) return 'https:' + raw;
