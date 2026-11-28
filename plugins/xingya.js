@@ -1,7 +1,7 @@
 export const meta = {
   id: 'xingya',
   name: '星芽短剧',
-  version: '1.0.4',
+  version: '1.0.5',
   protocol: 1,
   description: '星芽短剧 App 接口：分类、搜索、详情与直链播放。登录令牌保存在插件存储中。',
   author: 'community',
@@ -230,12 +230,19 @@ export default function (hg) {
           const ep = theaters[i];
           const num = Number(ep.num);
           const index = Number.isFinite(num) && num > 0 ? num : i + 1;
-          episodes.push({
+          const e = {
             id: String(index),
             index,
             episodeNumber: index,
             label: String(index),
-          });
+          };
+          // 接口给每集两张图：vframe0_image_url 是视频首帧截图（最贴合剧集缩略图），
+          // son_cover_url 是每集海报。优先首帧，回退海报；两者都带签名，会过期。
+          const shot = String(ep.vframe0_image_url || '').trim();
+          const poster = String(ep.son_cover_url || '').trim();
+          const thumb = shot || poster;
+          if (/^https?:\/\//i.test(thumb)) e.thumbnail = thumb;
+          episodes.push(e);
         }
         if (!episodes.length) fail('UPSTREAM_CHANGED', '未解析到分集');
         const title = String(data.title || (theaters[0] && theaters[0].title) || id);

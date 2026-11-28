@@ -1,7 +1,7 @@
 export const meta = {
   id: 'huangguo.source',
   name: '黄果短剧',
-  version: '1.0.2',
+  version: '1.0.3',
   protocol: 1,
   description: '黄果短剧（huangguoai.com）：首页分区、分类与榜单、搜索、详情、HLS 播放与图文。封面走站点 AES-CBC 图床协议并剥掉会过期的 auth_key；取流按签名真实到期时间声明 expiresAt；空分类自动隐藏。',
   author: 'community',
@@ -320,7 +320,8 @@ export default function (hg) {
     return { items: mapItems(data), next: nextOf(data && data.pagination, page) };
   }
 
-  function episodesOf(detail) {
+  // 分集缩略图：episodes[] 里没有每集图，用作品封面兜底。
+  function episodesOf(detail, coverRef) {
     const rows = detail && Array.isArray(detail.episodes) ? detail.episodes : [];
     const list = [];
     for (let i = 0; i < rows.length; i++) {
@@ -330,6 +331,7 @@ export default function (hg) {
       if (no == null || no <= 0) continue;
       const e = { id: String(no), index: 0, episodeNumber: no, label: String(no) };
       if (ep.title) e.title = String(ep.title);
+      if (coverRef) e.thumbnail = coverRef;
       const dur = num(ep.duration);
       if (dur != null && dur > 0) e.durationSec = dur;
       if (ep.status === 0) {
@@ -637,7 +639,7 @@ export default function (hg) {
           };
         }
 
-        const episodes = episodesOf(data);
+        const episodes = episodesOf(data, item.cover);
         const detail = Object.assign({}, item, {
           playlists: [{ id: 'main', label: '正片', kind: 'main', episodes: episodes }],
         });

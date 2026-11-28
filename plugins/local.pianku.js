@@ -3,7 +3,7 @@
 export const meta = {
   id: 'local.pianku',
   name: '片库',
-  version: '0.1.0',
+  version: '0.1.1',
   protocol: 1,
   author: 'HPP 实测',
   description: '页面解析型点播源，含多条播放线路',
@@ -120,6 +120,7 @@ export default function (hg) {
 
     // 站点的线路标签与分集分属两处 DOM，用 data-target / id 对上
     const tabs = doc.select('.source-tab-item').map((t) => ({ target: (t.attr('data-target') || '').replace(/^playlist-/, ''), label: t.text().trim() }));
+    const coverRef = img((doc.first('.detail-poster img') || { attr: () => null }).attr('src'));
     const playlists = [];
     for (const tab of tabs) {
       const pane = doc.first('#playlist-' + tab.target);
@@ -131,11 +132,14 @@ export default function (hg) {
         const m = href.match(/\/vodplay\/(\d+)-(\d+)-(\d+)\.html/);
         if (!m) continue;
         index += 1;
-        episodes.push({
+        const ep = {
           id: `${m[1]}-${m[2]}-${m[3]}`,
           index,
           label: (a.attr('title') || a.text() || String(index)).trim(),
-        });
+        };
+        // MacCMS 只给作品级 vod_pic，分集没有独立图；用作品封面兜底避免空白格。
+        if (coverRef) ep.thumbnail = coverRef;
+        episodes.push(ep);
       }
       if (!episodes.length) continue;
       playlists.push({ id: tab.target, label: tab.label || `线路 ${tab.target}`, kind: 'main', episodes });

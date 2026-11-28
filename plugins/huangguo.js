@@ -1,7 +1,7 @@
 export const meta = {
   id: 'huangguo',
   name: '黄果短剧',
-  version: '1.1.1',
+  version: '1.1.2',
   protocol: 1,
   description: '黄果短剧（huangguoai.com）：首页、分类、榜单、搜索、详情、HLS 播放与图文。封面走站点公开的 AES-CBC 图床协议。',
   author: 'community',
@@ -296,7 +296,9 @@ export default function (hg) {
     return { items: mapItems(data), next: nextOf(data && data.pagination, page) };
   }
 
-  function episodesOf(detail) {
+  // 分集缩略图：站点的 episodes[] 只有 duration/ep_num/status/title，没有每集图。
+  // 用作品封面兜底，避免分集列表出现空白格。
+  function episodesOf(detail, coverRef) {
     const rows = detail && Array.isArray(detail.episodes) ? detail.episodes : [];
     const list = [];
     for (let i = 0; i < rows.length; i++) {
@@ -306,6 +308,7 @@ export default function (hg) {
       if (no == null || no <= 0) continue;
       const e = { id: String(no), index: 0, episodeNumber: no, label: String(no) };
       if (ep.title) e.title = String(ep.title);
+      if (coverRef) e.thumbnail = coverRef;
       const dur = num(ep.duration);
       if (dur != null && dur > 0) e.durationSec = dur;
       if (ep.status === 0) {
@@ -322,7 +325,9 @@ export default function (hg) {
     const count = num(detail && detail.episode_count) || 1;
     const fallback = [];
     for (let n = 1; n <= count && n <= 5000; n++) {
-      fallback.push({ id: String(n), index: n, episodeNumber: n, label: String(n) });
+      const fb = { id: String(n), index: n, episodeNumber: n, label: String(n) };
+      if (coverRef) fb.thumbnail = coverRef;
+      fallback.push(fb);
     }
     return fallback;
   }
@@ -570,8 +575,9 @@ export default function (hg) {
           };
         }
 
+        const detailCover = item.cover;
         const detail = Object.assign({}, item, {
-          playlists: [{ id: 'main', label: '正片', kind: 'main', episodes: episodesOf(data) }],
+          playlists: [{ id: 'main', label: '正片', kind: 'main', episodes: episodesOf(data, detailCover) }],
         });
 
         const people = [];

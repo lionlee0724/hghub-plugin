@@ -194,14 +194,14 @@
     {
       "id": "huangguo",
       "name": "黄果短剧",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "description": "黄果短剧（huangguoai.com）：首页、分类、榜单、搜索、详情、HLS 播放与图文。封面走站点公开的 AES-CBC 图床协议。",
       "url": "plugins/huangguo.js"
     },
     {
       "id": "huangguo.source",
       "name": "黄果短剧",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "description": "黄果短剧（huangguoai.com）：首页分区、分类与榜单、搜索、详情、HLS 播放与图文。封面走站点 AES-CBC 图床协议并剥掉会过期的 auth_key；取流按签名真实到期时间声明 expiresAt；空分类自动隐藏。",
       "url": "plugins/huangguo.source.js"
     },
@@ -250,7 +250,7 @@
     {
       "id": "local.dapian",
       "name": "大片网",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "description": "mxpro 模板点播源，两条播放线路，播放地址需 base64 + URL 解码",
       "url": "plugins/local.dapian.js"
     },
@@ -271,7 +271,7 @@
     {
       "id": "local.pianku",
       "name": "片库",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "description": "页面解析型点播源，含多条播放线路",
       "url": "plugins/local.pianku.js"
     },
@@ -404,7 +404,7 @@
     {
       "id": "xingya",
       "name": "星芽短剧",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "description": "星芽短剧 App 接口：分类、搜索、详情与直链播放。登录令牌保存在插件存储中。",
       "url": "plugins/xingya.js"
     },

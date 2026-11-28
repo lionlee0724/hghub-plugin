@@ -3,7 +3,7 @@
 export const meta = {
   id: 'local.dapian',
   name: '大片网',
-  version: '0.1.1',
+  version: '0.1.2',
   protocol: 1,
   author: 'HPP 实测',
   description: 'mxpro 模板点播源，两条播放线路，播放地址需 base64 + URL 解码',
@@ -106,6 +106,8 @@ export default function (hg) {
     }
     if (!groups.size) fail('UPSTREAM_CHANGED', '未找到分集');
 
+    const coverRef = img((doc.first('.module-item-pic img') || { attr: () => null }).attr('data-original') ||
+                         (doc.first('.module-item-pic img') || { attr: () => null }).attr('src'));
     const playlists = [];
     for (const [line, eps] of groups) {
       const sorted = eps.slice().sort((x, y) => x.n - y.n);
@@ -113,7 +115,12 @@ export default function (hg) {
         id: line,
         label: labels[line] || `线路 ${line}`,
         kind: 'main',
-        episodes: sorted.map((e, i) => ({ id: e.id, index: i + 1, label: e.label })),
+        // MacCMS 只给作品级 vod_pic，分集没有独立图；用作品封面兜底避免空白格。
+        episodes: sorted.map((e, i) => {
+          const out = { id: e.id, index: i + 1, label: e.label };
+          if (coverRef) out.thumbnail = coverRef;
+          return out;
+        }),
       });
     }
 
