@@ -742,3 +742,74 @@ PNG/WebP/GIF 按各自 magic，不接受「解出来长度对」这种弱判据�
   按「关键结构齐全」判断（SOI + SOS + EOI 出现），不要按「末尾两字节精确匹配」。
 - 站点不给的东西别硬造。MacCMS 系（`local.*`、`miguo`、`ningguo`）只有作品级 `vod_pic`，
   用作品封面兜底是合理上限；真实每集图只有自带播放器的短剧站（`xingya`、`huangpp`）才有。
+
+---
+
+## 16. 移除付费站 `xj8`（香蕉短剧），订阅 62 → 61
+
+2026-11-29 用户反馈「香蕉视频播放有问题」，查清后确认这是**全站付费**的站点，
+用户要求「这种付费站从订阅里去掉」。
+
+### 16.1 播放链路本身是通的
+
+先排除技术故障，实测单集：
+
+```
+EP1 分片       200 / 502 KB / video-mp2t
+AES-128 密钥   200 / 16 B
+正片样例       108 分片 / 214.9 s   ← 能完整播
+```
+
+所以不是取流坏了。真正的问题是「付费集被伪装成可播」，见上一轮修的
+`locked` 判定漏 `membership` + 误用 `badge` 字段。修好后就能如实看到：
+
+```
+虚荣心的代价   7 集   6 集需 20 金币
+我的女友景甜  20 集  19 集需会员
+吴亦凡的强肾系统 10 集  9 集需 3 金币
+```
+
+58 集里 46 集要付费——这不是「偶尔有 VIP」，而是**整站付费**。
+
+### 16.2 顺手做的付费性审计（避免误删）
+
+对全部 62 个插件各取 3 部作品 × 3 集，统计 `episode.locked` 与取流被拒次数。
+结果只有 1 个是全付费：
+
+| 分类 | 数量 | 插件 |
+| --- | --- | --- |
+| 全付费 | 1 | `xj8` |
+| 部分受限 | 6 | `auete.source` `gscenes` `hhkan.source` `juzong.source` `netflixgc.source` `xj8` |
+| 全免费 | 50 | 其余 |
+| 无样本 | 5 | `91porn` `hkdoll` `local.cxkjg` `mwxk62` `taoguo` |
+
+**关键：`CONTENT_LOCKED` 不等于付费墙。** 逐个查源码后确认：
+
+- `auete.source` / `hhkan.source` / `juzong.source` / `netflixgc.source` / `dhvideo.source`
+  的 `CONTENT_LOCKED` 是「线路取流失败 / 不是播放列表」的**通用错误映射**，与收费无关。
+- `gscenes` 的 `CONTENT_LOCKED` 确实是 VIP 墙，但只有 2/9 集，绝大多数内容免费。
+- 只有 `xj8` 是「几乎所有集都要金币或会员」。
+
+如果只看错误码就批量删，会误删 5 个能用的站点。所以判定付费性必须落到
+`commerce.can_play` 这类**站点原生字段**，而不是插件自己抛的错误码。
+
+### 16.3 改动
+
+- `git rm plugins/xj8.js`，`manifest.json` 62 → 61
+- 本机三处登记同步清理：`index.json` 条目、`updates.json` 的 `checks`、`updates.checked` 的键
+- 插件目录 `hpp/xj8/` 删除
+- `library.json` 里 2 条片库收藏 + 2 条观看进度（`["xj8", …]` 键）一并清掉，避免留孤儿记录
+
+校验：三份 JSON 可解析、无 BOM；登记表 61 ↔ 目录 61 ↔ checks 61 一一对应；
+`xj8` 在 index / checks / checked / 目录 / library 五处全部为 0。
+
+备份：`E:\coding\hghub-plugin-backup\backup-hpp-20261129-092705\`（含 `xj8/` 目录与三份 JSON）。
+
+### 16.4 给下次的教训
+
+- **删仓库 ≠ 卸载 App**。订阅里没了只会让新设备装不到，已装的副本要单独清，
+  而且必须动「目录 + index.json + updates.json」三处，漏一处就留坏条目。
+- **`library.json` 也要查**。删插件前它是「无引用」，这次就有 4 条孤儿键——
+  片库和观看进度都以 `[插件 id, …]` 为键，删插件后必须一起清。
+- 判断一个站「是不是付费站」看站点原生计费字段（`can_play` / `charge_type` / `reason`），
+  不要看插件抛的错误码；错误码常被复用来表达「线路挂了」。

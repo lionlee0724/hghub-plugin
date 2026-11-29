@@ -409,13 +409,6 @@
       "url": "plugins/xingya.js"
     },
     {
-      "id": "xj8",
-      "name": "香蕉短剧",
-      "version": "0.2.1",
-      "description": "香蕉短剧（xj8.ai 官方入口）：首页热播/榜单、分类（可按计费筛选）、搜索、详情、分集与 HLS 播放。自动注册游客会话；金币集默认给官方 30 秒试看，可关闭。",
-      "url": "plugins/xj8.js"
-    },
-    {
       "id": "xx9",
       "name": "主播视频",
       "version": "1.0.3",
