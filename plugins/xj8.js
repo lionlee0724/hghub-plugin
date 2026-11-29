@@ -4,7 +4,7 @@
 export const meta = {
   id: 'xj8',
   name: '香蕉短剧',
-  version: '0.2.0',
+  version: '0.2.1',
   protocol: 1,
   description: '香蕉短剧（xj8.ai 官方入口）：首页热播/榜单、分类（可按计费筛选）、搜索、详情、分集与 HLS 播放。自动注册游客会话；金币集默认给官方 30 秒试看，可关闭。',
   author: 'lionlee0724',
@@ -64,6 +64,17 @@ export default function (hg) {
 
   function str(v) {
     return typeof v === 'string' ? v.trim() : '';
+  }
+
+  // 把站点的收费原因翻成用户能看懂的一句话。reason 实测有三种：
+  // purchase_required（金币集）/ membership_required（会员集）/ 空（免费或已可播）。
+  function lockTextOf(commerce) {
+    const c = commerce || {};
+    const reason = str(c.reason);
+    const price = num(c.price_coins) || 0;
+    if (reason === 'membership_required') return '需要会员';
+    if (reason === 'purchase_required') return price > 0 ? '需 ' + price + ' 金币解锁' : '需解锁';
+    return '当前不可播放';
   }
 
   function pageCursor(cursor) {
@@ -322,7 +333,14 @@ export default function (hg) {
           const epId = str(ep.id) || str(ep.commerce && ep.commerce.episode_id);
           if (!epId) continue;
           const commerce = ep.commerce || {};
-          const locked = commerce.charge_type === 'coin' && commerce.can_play === false;
+          // can_play 才是站点的权威判据。charge_type 有 free / coin / membership 三种，
+          // 旧代码只认 coin，导致 membership 的付费集全部漏标（实测「我的女友景甜」20 集一个都没标）。
+          const canPlay = commerce.can_play !== false;
+          const previewSec = num(commerce.preview_seconds) || 0;
+          // 有官方试看、且用户开着试看时，这一集确实能播前 30 秒，属于「可播放」，
+          // 不能置灰——置灰后宿主不让点，连试看也进不去。
+          const trialOn = hg.settings.get('trialPreview') !== false;
+          const locked = !canPlay && !(trialOn && previewSec > 0);
           const label = str(ep.title) || ('第 ' + (num(ep.episode_number) || i + 1) + ' 集');
           episodes.push({
             id: epId,
@@ -330,7 +348,9 @@ export default function (hg) {
             episodeNumber: num(ep.episode_number) || i + 1,
             label,
             ...(num(ep.duration_seconds) ? { durationSec: num(ep.duration_seconds) } : {}),
-            ...(locked ? { badge: '需解锁' } : {}),
+            // Episode 没有 badge 字段（badge 属于列表卡片），旧代码写在这里被宿主直接忽略，
+            // 结果付费集全显示成正常可播，点下去才报错。改用规范里的 locked / lockReason。
+            ...(locked ? { locked: true, lockReason: lockTextOf(commerce) } : {}),
           });
         }
         if (!episodes.length && num(d.episode_count)) {
