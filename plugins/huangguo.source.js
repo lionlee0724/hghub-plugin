@@ -1,9 +1,9 @@
 export const meta = {
   id: 'huangguo.source',
   name: '黄果短剧',
-  version: '1.0.3',
+  version: '1.0.4',
   protocol: 1,
-  description: '黄果短剧（huangguoai.com）：首页分区、分类与榜单、搜索、详情、HLS 播放与图文。封面走站点 AES-CBC 图床协议并剥掉会过期的 auth_key；取流按签名真实到期时间声明 expiresAt；空分类自动隐藏。',
+  description: '黄果短剧：首页与分类按网站的黄果原创、精选推荐、最近上新、热播短剧、专题推荐排列；支持原创子分类与专题作品、搜索、详情和 HLS 播放，保留 AES 封面与分集缩略图。',
   author: 'community',
   kind: 'source',
   mature: true,
@@ -30,25 +30,25 @@ const IMAGE_HOSTS = ['pic.qnlycc.cn', 'pic.drleao.cn', 'pic.eanfog.cn', 'pic.zdm
 
 const SORTS = [
   { id: 'latest', label: '最近更新' },
-  { id: 'hot', label: '当前最热' },
-  { id: 'original', label: '小蓝原创' },
+  { id: 'hot', label: '当前热播' },
+  { id: 'random', label: '精选推荐' },
 ];
 
 const RANKS = [
   { id: 'rank:hot', label: '热播榜' },
   { id: 'rank:recommend', label: '推荐榜' },
-  { id: 'rank:potential', label: '潜力榜' },
+  { id: 'rank:potential', label: '飙升榜' },
 ];
 
-const FALLBACK_CATEGORIES = [
-  { id: '24', label: '短剧', route: 'ai-duanju' },
-  { id: '25', label: '漫剧', route: 'ai-manju' },
-  { id: '26', label: 'AI换脸', route: 'ai-huanlian' },
-  { id: '27', label: 'AI魔改', route: 'ai-mogai' },
+const HOME_SECTIONS = [
+  { id: 'original', label: '黄果原创' },
+  { id: 'featured', label: '精选推荐' },
+  { id: 'latest', label: '最近上新' },
+  { id: 'rank:hot', label: '热播短剧' },
+  { id: 'topics', label: '专题推荐' },
 ];
 
 export default function (hg) {
-  let cateCache = null;
   let imageCrypto = null;
 
   function origin() {
@@ -317,7 +317,7 @@ export default function (hg) {
   }
 
   function pageResult(data, page) {
-    return { items: mapItems(data), next: nextOf(data && data.pagination, page) };
+    return { items: mapItems(data), next: nextOf(data && (data.pagination || data), page) };
   }
 
   // 分集缩略图：episodes[] 里没有每集图，用作品封面兜底。
@@ -353,74 +353,145 @@ export default function (hg) {
     return fallback;
   }
 
-  // ---- 分类 ----------------------------------------------------------------
+  // ---- 网站分区 ------------------------------------------------------------
 
-  // 源站有些分类是空壳（total=0），点进去只有空白列表，探测后再决定是否展示
-  const LIVE_TTL_MS = 30 * 60 * 1000;
-  let liveCache = null;
+  // 首页以网页实际区块为准：旧 categories/video 和 /api/home 与当前页面不一致。
+  async function documentAt(route, ctx) {
+    const res = await hg.http.fetch({
+      url: origin() + route,
+      headers: Object.assign({}, headers(), { Accept: 'text/html' }),
+      responseType: 'text',
+      credentials: 'omit',
+      timeoutMs: 12000,
+      retry: 1,
+      signal: ctx && ctx.signal,
+    });
+    if (!res.ok) fail('UPSTREAM_ERROR', '页面暂时不可用（HTTP ' + res.status + '）');
+    return hg.html.parse(res.data);
+  }
 
-  async function probeCategory(cate, ctx) {
-    try {
-      const data = await api('/api/videos', {
-        query: { cate_id: cate.id, page: 1, size: 1 },
-        ctx: ctx,
-        label: '分类探测',
-        timeoutMs: 8000,
-      });
-      const items = data && Array.isArray(data.items) ? data.items.length : 0;
-      if (items > 0) return true;
-      const total = data && data.pagination ? num(data.pagination.total) : null;
-      if (total != null && total > 0) return true;
-      return false;
-    } catch (err) {
-      if (err && err.code === 'CANCELLED') throw err;
-      return null; // 探测失败不下结论，保留分类
+  function nodeText(root, selector) {
+    const node = root.first(selector);
+    return node ? node.text().trim() : '';
+  }
+
+  function cardItems(root) {
+    const cards = root.select('.hg-drama-card');
+    const items = [];
+    const seen = {};
+    for (let i = 0; i < cards.length; i++) {
+      const card = cards[i];
+      const link = card.first('a[href*="/video/"]');
+      const href = card.attr('href') || (link && link.attr('href')) || '';
+      const match = href.match(/\/video\/(\d+)/);
+      if (!match || seen[match[1]]) continue;
+      const image = card.first('.hg-drama-card__cover img');
+      const raw = {
+        id: match[1],
+        title: nodeText(card, '.hg-drama-card__title') || (image && image.attr('alt')) || '',
+        tags: card.select('.hg-tag').map(function (tag) { return tag.text().trim(); }),
+      };
+      const imageUrl = image && (image.attr('data-src') || image.attr('src'));
+      if (imageUrl && imageUrl.indexOf('cover-placeholder') < 0) raw.cover = new URL(imageUrl, origin()).href;
+      const score = parseFloat(nodeText(card, '.hg-drama-card__score'));
+      if (Number.isFinite(score)) raw.score = score;
+      const episode = nodeText(card, '.hg-drama-card__episode');
+      const count = episode.match(/(\d+)集/);
+      if (count) raw.episode_count = Number(count[1]);
+      if (episode.indexOf('全') === 0 && count) {
+        raw.is_finished = true;
+        raw.total_episodes = Number(count[1]);
+      }
+      const badges = nodeText(card, '.hg-drama-card__badges');
+      if (badges.indexOf('原创') >= 0) raw.is_original = 1;
+      if (badges.indexOf('热播') >= 0) raw.is_hot = 1;
+      const item = mediaItem(raw);
+      if (!item) continue;
+      seen[item.id] = true;
+      items.push(item);
+    }
+    return items;
+  }
+
+  function recommendedTopics(root) {
+    const out = [];
+    const cards = root.select('.hg-topic-card');
+    for (let i = 0; i < cards.length; i++) {
+      const match = String(cards[i].attr('href') || '').match(/\/topics\/([^/?#]+)\/?/);
+      const label = nodeText(cards[i], 'h3');
+      if (match && label) out.push({ slug: decodeURIComponent(match[1]), label: label });
+    }
+    return out;
+  }
+
+  async function topicList(ctx) {
+    const out = [];
+    const seen = {};
+    let page = 1;
+    while (true) {
+      const data = await api('/api/topics', { query: { page: page, size: 50 }, ctx: ctx, label: '专题' });
+      if (!data || !Array.isArray(data.items)) fail('UPSTREAM_CHANGED', '专题列表结构已变化');
+      for (let i = 0; i < data.items.length; i++) {
+        const topic = data.items[i];
+        if (!topic || !topic.slug || !topic.title || seen[topic.slug]) continue;
+        seen[topic.slug] = true;
+        out.push({ slug: String(topic.slug), label: String(topic.title) });
+      }
+      const next = nextOf(data.pagination, page);
+      if (!next) return out;
+      page = pageOf(next);
     }
   }
 
-  async function liveCategories(ctx) {
-    const cats = await categories(ctx);
-    if (liveCache && Date.now() - liveCache.at < LIVE_TTL_MS) {
-      const kept = cats.filter(function (c) { return liveCache.keep[c.id] !== false; });
-      return kept.length ? kept : cats;
+  async function listTopic(slug, page, size, ctx) {
+    const data = await api('/api/topics/' + encodeURIComponent(slug), {
+      query: { page: page, size: size }, ctx: ctx, label: '专题作品',
+    });
+    if (!data || !data.videos || !Array.isArray(data.videos.items)) fail('UPSTREAM_CHANGED', '专题作品结构已变化');
+    const result = pageResult(data.videos, page);
+    const label = data.topic && data.topic.title;
+    if (label) {
+      for (let i = 0; i < result.items.length; i++) {
+        const item = result.items[i];
+        item.tags = [String(label)].concat(item.tags || []).slice(0, 20);
+      }
     }
-    const flags = await Promise.all(cats.map(function (c) { return probeCategory(c, ctx); }));
-    const keep = {};
-    const out = [];
-    for (let i = 0; i < cats.length; i++) {
-      keep[cats[i].id] = flags[i] !== false;
-      if (flags[i] !== false) out.push(cats[i]);
-    }
-    liveCache = { at: Date.now(), keep: keep };
-    return out.length ? out : cats;
+    return result;
   }
 
-  async function categories(ctx) {
-    if (cateCache) return cateCache;
-    let rows = [];
-    try {
-      const data = await api('/api/site/categories/video', { ctx: ctx, label: '分类' });
-      if (Array.isArray(data)) rows = data;
-      else if (data && Array.isArray(data.items)) rows = data.items;
-    } catch (err) {
-      if (err && err.code === 'CANCELLED') throw err;
+  async function listTopics(params, ctx) {
+    let state;
+    if (params && params.cursor) {
+      try { state = JSON.parse(params.cursor); } catch (err) { fail('INVALID_ARGUMENT', '专题游标无效'); }
+      if (!state || !Array.isArray(state.slugs) || !Number.isInteger(state.at) || state.at < 0 ||
+          state.at >= state.slugs.length || !Number.isInteger(state.page) || state.page < 1 ||
+          state.slugs.some(function (slug) { return typeof slug !== 'string' || !slug || slug.length > 200; })) {
+        fail('INVALID_ARGUMENT', '专题游标无效');
+      }
+    } else {
+      const topics = await topicList(ctx);
+      state = { slugs: topics.map(function (topic) { return topic.slug; }), at: 0, page: 1 };
     }
-    const out = [];
-    for (let i = 0; i < rows.length; i++) {
-      const row = rows[i];
-      if (!row || row.id == null) continue;
-      out.push({
-        id: String(row.id),
-        label: String(row.name || row.title || row.id),
-        route: row.route ? String(row.route) : '',
-      });
-    }
-    cateCache = out.length ? out : FALLBACK_CATEGORIES.slice();
-    return cateCache;
+    if (!state.slugs.length) return { items: [], next: null };
+    const result = await listTopic(state.slugs[state.at], state.page, sizeOf(params && params.limit), ctx);
+    if (result.next) state.page = pageOf(result.next);
+    else { state.at++; state.page = 1; }
+    result.next = state.at < state.slugs.length ? JSON.stringify(state) : null;
+    return result;
+  }
+
+  async function listWebPage(route, page, ctx) {
+    const doc = await documentAt(page > 1 ? route.replace(/\/$/, '') + '/' + page + '/' : route, ctx);
+    const grid = doc.first('.hg-card-grid');
+    if (!grid) fail('UPSTREAM_CHANGED', '作品列表结构已变化');
+    const next = doc.first('.hg-pager a[title="下一页"]');
+    // 使用网页本身的页大小；不截断原生页，避免跳页漏作品。
+    return { items: cardItems(grid), next: next ? String(page + 1) : null };
   }
 
   function sortQuery(query, sort) {
     if (sort === 'hot') query.sort = 'hot_window';
+    else if (sort === 'random') query.sort = 'random';
     else if (sort === 'original') {
       query.sort = 'hot_window';
       query.is_original = 1;
@@ -430,6 +501,34 @@ export default function (hg) {
 
   async function listVideos(query, ctx, label) {
     return api('/api/videos', { query: query, ctx: ctx, label: label || '列表' });
+  }
+
+  async function listSection(id, params, ctx) {
+    const page = pageOf(params && params.cursor);
+    const size = sizeOf(params && params.limit);
+    if (id === 'original' || id === 'original:all') return listWebPage('/original/', page, ctx);
+    if (id === 'original:manju') return listWebPage('/original/manju/', page, ctx);
+    if (id === 'original:duanju') return listWebPage('/original/duanju/', page, ctx);
+    if (id === 'featured') return listWebPage('/recommend', page, ctx);
+    if (id === 'latest') {
+      const data = await api('/api/home/latest', { query: { page: page, size: size }, ctx: ctx, label: '最近上新' });
+      return pageResult(data, page);
+    }
+    if (id === 'topics') return listTopics(params, ctx);
+    if (id.indexOf('topic:') === 0) return listTopic(id.slice(6), page, size, ctx);
+    if (id === 'ranks' || id.indexOf('rank:') === 0) {
+      const type = id === 'ranks' ? 'hot' : id.slice(5);
+      const data = await api('/api/ranks/' + encodeURIComponent(type), { ctx: ctx, label: '榜单' });
+      return { items: mapItems(data), next: null };
+    }
+    // 兼容旧版已打开的分类，不再把旧 API 分类当作当前首页分区。
+    const legacy = id.indexOf('cate:') === 0 ? id.slice(5) : id;
+    if (legacy === 'all' || /^\d+$/.test(legacy)) {
+      const query = sortQuery({ page: page, size: size }, params && params.sort);
+      if (legacy !== 'all') query.cate_id = legacy;
+      return pageResult(await listVideos(query, ctx, '分类'), page);
+    }
+    fail('INVALID_ARGUMENT', '未知分区');
   }
 
   // ---- 插件对象 ------------------------------------------------------------
@@ -443,92 +542,41 @@ export default function (hg) {
 
     home: {
       async getSections(params, ctx) {
-        const cats = await categories(ctx);
-
-        const hotTask = api('/api/ranks/hot', { ctx: ctx, label: '热播榜' }).catch(function () { return null; });
-        const latestTask = listVideos({ page: 1, size: 20 }, ctx, '最近更新').catch(function () { return null; });
-        const catTask = function (cate) {
-          return api('/api/videos', {
-            query: { cate_id: cate.id, page: 1, size: 12 },
-            ctx: ctx,
-            label: cate.label,
-          }).catch(function () { return null; });
-        };
-
-        // 宿主对同一主机限 4 个并发，分两批发，避免自己把自己排队
-        const head = await Promise.all([hotTask, latestTask].concat(cats.slice(0, 2).map(catTask)));
-        let tail = [];
-        if (cats.length > 2) {
-          tail = await Promise.all(cats.slice(2).map(catTask));
-        }
-        const done = head.concat(tail);
-        const hot = done[0];
-        const latest = done[1];
-
+        const doc = await documentAt('/', ctx);
+        const blocks = doc.select('section.hg-section');
+        const byTitle = {};
+        for (let i = 0; i < blocks.length; i++) byTitle[nodeText(blocks[i], 'h2')] = blocks[i];
         const sections = [];
-
-        const hotItems = mapItems(hot);
-        if (hotItems.length) {
+        for (let i = 0; i < HOME_SECTIONS.length; i++) {
+          const config = HOME_SECTIONS[i];
+          const block = byTitle[config.label];
+          if (!block) fail('UPSTREAM_CHANGED', '首页分区已变化：' + config.label);
+          let items;
+          if (config.id === 'topics') {
+            // HPP 首页卡片只接受作品：从首页实际推荐的专题取作品，专题名保留在 tags。
+            const topics = recommendedTopics(block);
+            if (!topics.length) fail('UPSTREAM_CHANGED', '首页推荐专题结构已变化');
+            const pages = await Promise.all(topics.map(function (topic) { return listTopic(topic.slug, 1, 4, ctx); }));
+            items = [];
+            const seen = {};
+            for (let t = 0; t < pages.length; t++) {
+              for (let j = 0; j < pages[t].items.length; j++) {
+                const item = pages[t].items[j];
+                if (!seen[item.id]) { seen[item.id] = true; items.push(item); }
+              }
+            }
+          } else items = cardItems(block);
           sections.push({
-            id: 'rank:hot',
-            title: '热播榜',
-            layout: 'banner',
-            imageAspect: 'portrait',
-            items: hotItems.slice(0, 8).map(function (it) {
-              const copy = Object.assign({}, it);
-              if (!copy.backdrop && copy.cover) copy.backdrop = copy.cover;
-              return copy;
-            }),
+            id: config.id, title: config.label,
+            layout: config.id === 'latest' ? 'grid' : 'row',
+            imageAspect: 'portrait', items: items, more: true,
           });
         }
-
-        const latestItems = mapItems(latest);
-        if (latestItems.length) {
-          sections.push({
-            id: 'latest',
-            title: '最近更新',
-            layout: 'grid',
-            imageAspect: 'portrait',
-            items: latestItems,
-            more: true,
-          });
-        }
-
-        for (let i = 0; i < cats.length; i++) {
-          const items = mapItems(done[2 + i]);
-          if (!items.length) continue;
-          sections.push({
-            id: 'cate:' + cats[i].id,
-            title: cats[i].label,
-            layout: 'row',
-            imageAspect: 'portrait',
-            items: items,
-            more: true,
-          });
-        }
-
-        if (!sections.length) fail('UPSTREAM_ERROR', '首页暂时没有内容');
         return { items: sections, next: null };
       },
 
       async listSection(params, ctx) {
-        const id = String((params && params.sectionId) || '');
-        const page = pageOf(params && params.cursor);
-        const size = sizeOf(params && params.limit);
-
-        if (id === 'latest') {
-          const data = await listVideos({ page: page, size: size }, ctx, '最近更新');
-          return pageResult(data, page);
-        }
-        if (id.indexOf('cate:') === 0) {
-          const data = await listVideos({ cate_id: id.slice(5), page: page, size: size }, ctx, '分类');
-          return pageResult(data, page);
-        }
-        if (id.indexOf('rank:') === 0) {
-          const data = await api('/api/ranks/' + encodeURIComponent(id.slice(5)), { ctx: ctx, label: '榜单' });
-          return { items: mapItems(data), next: null };
-        }
-        return { items: [], next: null };
+        return listSection(String((params && params.sectionId) || ''), params, ctx);
       },
     },
 
@@ -543,37 +591,30 @@ export default function (hg) {
 
     catalog: {
       async getCategories(params, ctx) {
-        const cats = await liveCategories(ctx);
-        const out = [{ id: 'all', label: '全部', sorts: SORTS }];
-        for (let i = 0; i < cats.length; i++) {
-          out.push({ id: cats[i].id, label: cats[i].label, sorts: SORTS });
-        }
-        out.push({ id: 'ranks', label: '排行榜', children: RANKS });
-        return out;
+        const topics = await topicList(ctx);
+        return [
+          { id: 'original', label: '黄果原创', children: [
+            { id: 'original:all', label: '全部原创' },
+            { id: 'original:manju', label: '原创漫剧' },
+            { id: 'original:duanju', label: '原创短剧' },
+          ] },
+          { id: 'featured', label: '精选推荐' },
+          { id: 'latest', label: '最近上新' },
+          { id: 'ranks', label: '热播短剧', children: RANKS },
+          { id: 'topics', label: '专题推荐', children: topics.map(function (topic) {
+            return { id: 'topic:' + topic.slug, label: topic.label };
+          }) },
+        ];
       },
 
       getFilters(params) {
-        const id = String((params && params.categoryId) || 'all');
+        const id = String((params && params.categoryId) || 'original');
         if (id === 'all' || /^\d+$/.test(id)) return { sorts: SORTS };
         return {};
       },
 
       async list(params, ctx) {
-        const id = String((params && params.categoryId) || 'all');
-        const page = pageOf(params && params.cursor);
-        const size = sizeOf(params && params.limit);
-
-        if (id === 'ranks' || id.indexOf('rank:') === 0) {
-          const type = id === 'ranks' ? 'hot' : id.slice(5);
-          const data = await api('/api/ranks/' + encodeURIComponent(type), { ctx: ctx, label: '榜单' });
-          return { items: mapItems(data), next: null };
-        }
-
-        const query = sortQuery({ page: page, size: size }, params && params.sort);
-        if (/^\d+$/.test(id)) query.cate_id = id;
-
-        const data = await listVideos(query, ctx, '分类');
-        return pageResult(data, page);
+        return listSection(String((params && params.categoryId) || 'original'), params, ctx);
       },
     },
 
