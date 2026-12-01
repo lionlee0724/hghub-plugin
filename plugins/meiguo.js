@@ -8,7 +8,7 @@
 export const meta = {
   id: 'meiguo',
   name: '美果',
-  version: '0.1.2',
+  version: '0.1.3',
   protocol: 1,
   description: '美果（shiresm.lol）：MacCMS 页面站，分类、列表、搜索、详情与 m3u8 直连播放。',
   author: 'lionlee0724',
@@ -207,20 +207,62 @@ export default function (hg) {
     return result;
   }
 
+  function pageCards(doc) {
+    const items = [];
+    const seen = new Set();
+    for (const card of doc.select('a.video-pic')) {
+      const m = str(card.attr('href')).match(DETAIL_RE);
+      const title = str(card.attr('title'));
+      if (!m || !title || seen.has(m[1])) continue;
+      seen.add(m[1]);
+      const cover = absUrl(card.attr('data-original'));
+      items.push({ id: m[1], title, type: 'movie', ...(cover ? { cover } : {}) });
+    }
+    return items;
+  }
+
+  async function categoryPage(tid, cursor, ctx) {
+    if (!/^\d+$/.test(tid)) fail('INVALID_ARGUMENT', '分类 ID 无效');
+    const path = cursor || '/index.php/vod/show/id/' + tid + '.html';
+    if (!new RegExp('^/index\\.php/vod/show/id/' + tid + '(?:/page/\\d+)?\\.html$').test(path)) fail('INVALID_ARGUMENT', '分类游标无效');
+    const doc = hg.html.parse(await fetchText(path, ctx, false));
+    const items = pageCards(doc);
+    const next = doc.select('a[href]').find(a => str(a.text()) === '下一页');
+    const href = next ? next.attr('href') : '';
+    const currentPage = Number((path.match(/\/page\/(\d+)\.html$/) || [])[1] || 1);
+    const nextPage = Number((String(href).match(/\/page\/(\d+)\.html$/) || [])[1] || 0);
+    return { items, next: items.length && nextPage > currentPage ? href : null };
+  }
+
   return {
     endpoints: { list() { return [{ id: 'main', label: '主站', url: SITE }]; } },
 
     home: {
+      listSection({ sectionId, cursor }, ctx) {
+        if (!/^tid:\d+$/.test(sectionId)) fail('INVALID_ARGUMENT', '首页分区无效');
+        return categoryPage(sectionId.slice(4), cursor, ctx);
+      },
       async getSections(params, ctx) {
-        const latest = await ajaxList('', 1, ctx);
+        const doc = hg.html.parse(await fetchText('/', ctx, false));
         const sections = [];
-        if (latest.items.length) sections.push({ id: 'latest', title: '最新', layout: 'grid', items: latest.items });
-        const cats = await readCategories(ctx).catch(() => []);
-        for (const cat of cats.slice(0, 2)) {
-          try {
-            const page = await ajaxList(cat.id, 1, ctx);
-            if (page.items.length) sections.push({ id: 'tid:' + cat.id, title: cat.label, layout: 'row', items: page.items });
-          } catch (_) { /* 单分区失败忽略 */ }
+        for (const block of doc.select('.layout-box')) {
+          const heading = block.first('.box-title h3');
+          const title = str(heading && heading.text()).replace(/[\uE000-\uF8FF]/g, '').trim();
+          if (!title) continue;
+          const link = block.first('.box-title .more a');
+          const tid = str(link && link.attr('href')).match(/\/id\/(\d+)\.html/);
+          const items = [];
+          const seen = new Set();
+          for (const card of block.select('a.video-pic')) {
+            const m = str(card.attr('href')).match(DETAIL_RE);
+            if (!m || seen.has(m[1])) continue;
+            seen.add(m[1]);
+            const label = str(card.attr('title')) || str(card.first('img') && card.first('img').attr('alt'));
+            if (!label) continue;
+            const cover = absUrl(card.attr('data-original'));
+            items.push({ id: m[1], title: label, type: 'movie', ...(cover ? { cover } : {}) });
+          }
+          if (items.length) sections.push({ id: tid ? 'tid:' + tid[1] : 'latest', title, layout: 'grid', items, more: !!tid });
         }
         if (!sections.length) fail('UPSTREAM_CHANGED', '首页没有取到内容');
         return { items: sections, next: null };
@@ -234,8 +276,7 @@ export default function (hg) {
 
       async list(params, ctx) {
         const tid = str(params && params.categoryId);
-        const page = Math.max(1, parseInt(str(params && params.cursor) || '1', 10) || 1);
-        return ajaxList(tid, page, ctx);
+        return categoryPage(tid, str(params && params.cursor), ctx);
       },
     },
 

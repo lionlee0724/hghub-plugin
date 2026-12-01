@@ -8,7 +8,7 @@
 export const meta = {
   id: 'miguo',
   name: '米果',
-  version: '0.1.3',
+  version: '0.1.5',
   protocol: 1,
   description: '米果（dmxq40.com）：MacCMS 页面站，分类、列表、搜索、详情与 m3u8 直连播放。',
   author: 'lionlee0724',
@@ -191,6 +191,31 @@ export default function (hg) {
     return { items: itemsOf(list), next: pageCount > page ? String(page + 1) : null };
   }
 
+  function pageCards(root) {
+    const rows = [], seen = new Set();
+    for (const a of root.select('a')) {
+      const href = str(a.attr('href'));
+      const m = href.match(/\/voddetail\/(\d+)\.html/) || href.match(/\/vod\/(?:detail|play)\/id\/(\d+)/);
+      const img = a.first('img');
+      if (!m || !img || seen.has(m[1])) continue;
+      const title = str(a.attr('title')) || str(img.attr('alt')) || str(a.text());
+      if (!title) continue;
+      seen.add(m[1]);
+      rows.push({ vod_id: m[1], vod_name: title, vod_pic: img.attr('data-original') || img.attr('data-src') || img.attr('src') });
+    }
+    return itemsOf(rows);
+  }
+  function localPath(href) {
+    try { const u = new URL(href, origin() + '/'); return u.origin === new URL(origin()).origin ? u.pathname + u.search : ''; } catch (_) { return ''; }
+  }
+  async function pageList(path, ctx) {
+    const doc = hg.html.parse(str(await fetchText(path, ctx, false)));
+    const items = pageCards(doc);
+    const link = doc.select('a').find(a => /^(?:下一页|下页|Next)\s*[>»›]?$/i.test(str(a.text())) || a.attr('rel') === 'next');
+    const next = link ? localPath(link.attr('href')) : '';
+    return { items, next: items.length && next && next !== path ? next : null };
+  }
+
   // 首页导航里的真实分类：名称取 <a> 文本，id 用作列表页的 tid
   let catsCache = null;
   async function readCategories(ctx) {
@@ -225,18 +250,34 @@ export default function (hg) {
 
     home: {
       async getSections(params, ctx) {
-        const latest = await ajaxList('', 1, ctx);
+        const doc = hg.html.parse(str(await fetchText('/', ctx, false)));
         const sections = [];
-        if (latest.items.length) sections.push({ id: 'latest', title: '最新', layout: 'grid', items: latest.items });
-        const cats = await readCategories(ctx).catch(() => []);
-        for (const cat of cats.slice(0, 2)) {
-          try {
-            const page = await ajaxList(cat.id, 1, ctx);
-            if (page.items.length) sections.push({ id: 'tid:' + cat.id, title: cat.label, layout: 'row', items: page.items });
-          } catch (_) { /* 单分区失败忽略 */ }
+        const modules = doc.select('.module');
+        for (let i = 0; i < modules.length; i++) {
+          const block = modules[i], head = block.first('.module-title');
+          const title = str(head && head.text());
+          const items = pageCards(block.first('.module-main.active') || block);
+          if (!title || !items.length) continue;
+          const link = block.first('.module-heading-more');
+          const href = link && localPath(link.attr('href'));
+          sections.push({ id: 'home:' + i, title, layout: 'row', items, more: !!(href && /\/vod(?:show|type)\//.test(href)) });
         }
-        if (!sections.length) fail('UPSTREAM_CHANGED', '首页没有取到内容');
+        if (!sections.length) fail('UPSTREAM_CHANGED', '首页没有可识别的视频分区');
         return { items: sections, next: null };
+      },
+      async listSection(params, ctx) {
+        if (params.cursor) {
+          const path = localPath(params.cursor);
+          if (!path || !/^\/(?:index\.php\/)?(?:vodshow|vodtype|vod\/show)\//.test(path)) fail('INVALID_ARGUMENT', '分区游标无效');
+          return pageList(path, ctx);
+        }
+        const match = str(params.sectionId).match(/^home:(\d+)$/);
+        const doc = hg.html.parse(str(await fetchText('/', ctx, false)));
+        const block = match && doc.select('.module')[Number(match[1])];
+        const link = block && block.first('.module-heading-more');
+        const path = link && localPath(link.attr('href'));
+        if (!path || !/\/vod(?:show|type)\//.test(path)) fail('INVALID_ARGUMENT', '分区没有更多入口');
+        return pageList(path, ctx);
       },
     },
 
@@ -247,8 +288,26 @@ export default function (hg) {
 
       async list(params, ctx) {
         const tid = str(params && params.categoryId);
-        const page = Math.max(1, parseInt(str(params && params.cursor) || '1', 10) || 1);
-        return ajaxList(tid, page, ctx);
+        if (!/^\d+$/.test(tid)) fail('INVALID_ARGUMENT', '分类 ID 无效');
+        if (params.cursor) {
+          const path = localPath(params.cursor);
+          if (!path || !/^\/(?:index\.php\/)?(?:vodshow|vodtype|vod\/show)\//.test(path)) fail('INVALID_ARGUMENT', '分类游标无效');
+          return pageList(path, ctx);
+        }
+        const doc = hg.html.parse(str(await fetchText('/', ctx, false)));
+        const nav = doc.select('a').find(a => {
+          const path = localPath(a.attr('href'));
+          const match = path.match(/\/vodtype\/(\d+)\.html/) || path.match(/\/vod\/type\/id\/(\d+)\.html/) || path.match(/\/vodshow\/(\d+)-/);
+          return match && match[1] === tid;
+        });
+        const path = nav && localPath(nav.attr('href'));
+        if (!path) fail('INVALID_ARGUMENT', '未知分类');
+        const typeDoc = hg.html.parse(str(await fetchText(path, ctx, false)));
+        const library = typeDoc.select('a').find(a => {
+          const match = localPath(a.attr('href')).match(/\/vodshow\/(\d+)-/);
+          return match && match[1] === tid;
+        });
+        return pageList(library ? localPath(library.attr('href')) : path, ctx);
       },
     },
 

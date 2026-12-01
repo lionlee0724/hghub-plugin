@@ -3,7 +3,7 @@
 export const meta = {
   id: 'local.pianku',
   name: '片库',
-  version: '0.1.1',
+  version: '0.1.2',
   protocol: 1,
   author: 'HPP 实测',
   description: '页面解析型点播源，含多条播放线路',
@@ -49,10 +49,11 @@ export default function (hg) {
   const text = (node) => (node ? node.text().trim() : '');
   const fail = (code, msg) => { throw new hg.PluginError(code, msg); };
 
-  async function get(path, { json = false, referer } = {}) {
+  async function get(path, { json = false, referer, signal } = {}) {
     const res = await hg.http.fetch({
       url: path.startsWith('http') ? path : origin() + path,
       responseType: json ? 'json' : 'text',
+      signal,
       headers: referer ? { Referer: referer } : undefined,
       retry: 1,
       cache: { ttlSec: 300 },
@@ -99,8 +100,8 @@ export default function (hg) {
   }
 
   // ---------- 详情 ----------
-  async function getDetail({ id }) {
-    const res = await hg.http.fetch({ url: origin() + detailOf(id), retry: 1 });
+  async function getDetail({ id }, ctx) {
+    const res = await hg.http.fetch({ url: origin() + detailOf(id), retry: 1, signal: ctx && ctx.signal });
     if (!res.ok) fail(res.status === 404 ? 'NOT_FOUND' : 'UPSTREAM_ERROR', res.status === 404 ? '内容不存在' : `来源返回 ${res.status}`);
     const doc = hg.html.parse(res.data);
     assertNotChallenge(doc);
@@ -162,13 +163,13 @@ export default function (hg) {
   }
 
   // ---------- 播放 ----------
-  async function resolvePlayback({ episodeId, reason }) {
+  async function resolvePlayback({ episodeId, reason }, ctx) {
     const m = String(episodeId).match(/^(\d+)-(\d+)-(\d+)$/);
     if (!m) fail('INVALID_ARGUMENT', '分集 ID 无效');
     const playUrl = `${origin()}/vodplay/${m[1]}-${m[2]}-${m[3]}.html`;
     // reason: refresh 时不走缓存
     const res = await hg.http.fetch({
-      url: playUrl, retry: reason === 'refresh' ? 0 : 1,
+      url: playUrl, signal: ctx && ctx.signal, retry: reason === 'refresh' ? 0 : 1,
       headers: { Referer: origin() + detailOf(m[1]) },
       cache: reason === 'refresh' ? undefined : { ttlSec: 120 },
     });
@@ -213,8 +214,8 @@ export default function (hg) {
 
   // ---------- 浏览 ----------
 
-  async function listByType(tid, page, limit) {
-    const data = await get(`/index.php/ajax/data?mid=1&tid=${tid}&page=${page}&limit=${limit}`, { json: true });
+  async function listByType(tid, page, limit, ctx) {
+    const data = await get(`/index.php/ajax/data?mid=1&tid=${tid}&page=${page}&limit=${limit}`, { json: true, signal: ctx && ctx.signal });
     if (!data || !Array.isArray(data.list)) fail('UPSTREAM_CHANGED', '列表结构已变化');
     const total = num(data.total) || 0;
     const pageCount = num(data.pagecount) || 0;
@@ -243,11 +244,11 @@ export default function (hg) {
     },
 
     search: {
-      async search({ query, cursor }) {
+      async search({ query, cursor }, ctx) {
         const page = Number(cursor) || 1;
         const enc = encodeURIComponent(query);
         // 站点搜索被验证码拦截；先走 suggest 接口拿到 id，再回填为条目
-        const data = await get(`/index.php/ajax/suggest?mid=1&wd=${enc}`, { json: true });
+        const data = await get(`/index.php/ajax/suggest?mid=1&wd=${enc}`, { json: true, signal: ctx && ctx.signal });
         if (!data || !Array.isArray(data.list)) fail('UPSTREAM_CHANGED', '搜索结构已变化');
         return {
           items: data.list.map((r) => ({
@@ -259,16 +260,32 @@ export default function (hg) {
     },
 
     home: {
-      async getSections() {
+      async getSections(_, ctx) {
+        const doc = hg.html.parse(await get('/', { signal: ctx && ctx.signal }));
         const sections = [];
-        for (const [tid, label] of [[20, '最新电影'], [37, '最新剧集'], [43, '动漫'], [45, '综艺']]) {
-          const page = await listByType(tid, 1, 12);
-          sections.push({ id: String(tid), title: label, layout: 'row', imageAspect: 'portrait', items: page.items, more: true });
+        for (const block of doc.select('section.vod-list-section')) {
+          const heading = block.first('h2');
+          const more = block.first('a[href^="/vodtype/"]');
+          const tid = more && String(more.attr('href')).match(/\/vodtype\/(\d+)\.html/);
+          if (!heading || !tid) continue;
+          const items = [];
+          const seen = new Set();
+          for (const a of block.select('a[href^="/voddetail/"]')) {
+            const m = String(a.attr('href')).match(/\/voddetail\/(\d+)\.html/);
+            if (!m || seen.has(m[1])) continue;
+            seen.add(m[1]);
+            const pic = a.first('img');
+            const title = text(a.first('h3')) || a.attr('title');
+            if (title) items.push({ id: m[1], title, cover: img(pic && pic.attr('src')) });
+          }
+          if (items.length) sections.push({ id: tid[1], title: text(heading), layout: 'row', imageAspect: 'portrait', items, more: true });
         }
+        if (!sections.length) fail('UPSTREAM_CHANGED', '首页分区结构已变化');
         return { items: sections, next: null };
       },
-      async listSection({ sectionId, cursor, limit }) {
-        return listByType(Number(sectionId), Number(cursor) || 1, limit || 24);
+      async listSection({ sectionId, cursor, limit }, ctx) {
+        if (![20, 37, 43, 45, 47, 21, 22, 23].includes(Number(sectionId))) fail('INVALID_ARGUMENT', '首页分区无效');
+        return listByType(Number(sectionId), Number(cursor) || 1, limit || 24, ctx);
       },
     },
 
@@ -281,8 +298,9 @@ export default function (hg) {
           { id: '45', label: '综艺' },
         ];
       },
-      async list({ categoryId, cursor, limit }) {
-        return listByType(Number(categoryId) || 20, Number(cursor) || 1, limit || 24);
+      async list({ categoryId, cursor, limit }, ctx) {
+        if (![20, 37, 43, 45].includes(Number(categoryId))) fail('INVALID_ARGUMENT', '分类 ID 无效');
+        return listByType(Number(categoryId), Number(cursor) || 1, limit || 24, ctx);
       },
     },
   };

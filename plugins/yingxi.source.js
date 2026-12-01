@@ -1,7 +1,7 @@
 export const meta = {
   id: 'yingxi.source',
   name: '影夕视频',
-  version: '1.0.1',
+  version: '1.0.2',
   protocol: 1,
   kind: 'source',
   description: '影夕视频（yingxivod.com）：首页最近更新与四个频道、分类分页（地区/首字母/排序）、搜索、详情与直连播放；电视直播频道不暴露。播放页 player_aaaa 明文给出地址，站内 m3u8proxy 的真实地址自行还原；CDN 见到 Referer 就 403，所以默认头里刻意不带 Referer。',
@@ -391,7 +391,7 @@ export default function (hg) {
 
         // 首页最上面是「最近更新」的 tab 组，第一个 tab 的内容就是最新入库。
         const firstTab = doc.select('#con_latest_1')[0] || doc.select('.latest-item')[0];
-        if (firstTab) push('最近更新', firstTab, 'grid', '/vod/show/id/1.html');
+        if (firstTab) push('最近更新', firstTab, 'grid', '');
 
         for (const panel of doc.select('.pannel')) {
           const list = panel.first('.vodlist') || panel.first('ul') || panel;

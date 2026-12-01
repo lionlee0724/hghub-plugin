@@ -1,7 +1,7 @@
 // Local development plugin. API shapes verified against kanju.ai on 2026-11-15.
 // Request signing is the public website's client protocol; no account tokens are embedded.
 export const meta = {
-  id: 'local.kanju', name: '看剧AI', version: '0.1.2', protocol: 1,
+  id: 'local.kanju', name: '看剧AI', version: '0.1.3', protocol: 1,
   description: '看剧AI 的公开片库、搜索、详情和播放；播放使用站点游客会话与正常额度。',
   homepage: 'https://kanju.ai/', author: 'Local development',
   timeouts: { read: 30, playback: 60 },
@@ -102,7 +102,7 @@ export default function (hg) {
   return {
     home:{
       async getSections({cursor},ctx){
-        const data=await api('/v1/feed/home',{scope:'public',mode:'preview',sections:3,cards:10,cursor},ctx);
+        const data=await api('/v1/feed/home',{scope:'public',mode:cursor?'page':'preview',sections:3,cards:cursor?12:10,cursor},ctx);
         if(!Array.isArray(data.sections))fail('站点首页结构已变化');
         const items=[];
         for(const section of data.sections){

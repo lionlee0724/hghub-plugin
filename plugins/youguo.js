@@ -3,7 +3,7 @@
 export const meta = {
   id: 'youguo',
   name: '柚果',
-  version: '0.1.0',
+  version: '0.1.2',
   protocol: 1,
   description: '柚果（Youavhub）：MacCMS JSON 接口，分类、列表、搜索、详情与 m3u8 直连播放。',
   author: 'lionlee0724',
@@ -94,6 +94,22 @@ export default function (hg) {
     return out;
   }
 
+  async function homeDoc(ctx) {
+    const res = await hg.http.fetch({ url: origin() + '/', headers: { 'User-Agent': UA, Referer: origin() + '/' }, responseType: 'text', signal: ctx && ctx.signal });
+    if (!res.ok) fail('UPSTREAM_ERROR', '首页返回 ' + res.status);
+    return hg.html.parse(res.data);
+  }
+  function cardsOf(root) {
+    const rows = [];
+    for (const a of root.select('a.hl-item-thumb')) {
+      const m = str(a.attr('href')).match(/\/vod\/(?:detail|play)\/id\/(\d+)/);
+      const img = a.first('img');
+      if (!m || !img) continue;
+      rows.push({ vod_id: m[1], vod_name: str(a.attr('title')) || str(img.attr('alt')), vod_pic: img.attr('data-original') || img.attr('data-src') || img.attr('src') });
+    }
+    return itemsOf(rows);
+  }
+
   function categoriesOf(classes) {
     const rows = Array.isArray(classes) ? classes : [];
     const parents = rows.filter((c) => Number(c.type_pid) === 0);
@@ -117,27 +133,37 @@ export default function (hg) {
 
     home: {
       async getSections(params, ctx) {
-        const body = await api({ ac: 'list', pg: '1' }, ctx);
-        const sections = [];
-        const latest = itemsOf(body.list);
-        if (latest.length) sections.push({ id: 'latest', title: '最新', layout: 'grid', items: latest });
-        const cats = categoriesOf(body.class).slice(0, 2);
-        for (const cat of cats) {
-          try {
-            const sub = await api({ ac: 'list', t: cat.id, pg: '1' }, ctx);
-            const items = itemsOf(sub.list);
-            if (items.length) sections.push({ id: 'cat:' + cat.id, title: cat.label, layout: 'row', items });
-          } catch (_) { /* 单分区失败忽略 */ }
+        const doc = await homeDoc(ctx), sections = [];
+        for (const block of doc.select('.container')) {
+          const head = block.first('h2.hl-rb-title'), title = str(head && head.text());
+          const items = cardsOf(block);
+          if (!title || !items.length) continue;
+          const link = head.first('a');
+          const m = link && str(link.attr('href')).match(/\/vod\/type\/id\/(\d+)\.html/);
+          sections.push({ id: m ? 'cat:' + m[1] : 'recommended', title, layout: 'row', items, more: !!m });
         }
-        if (!sections.length) fail('UPSTREAM_CHANGED', '首页没有取到内容');
+        if (!sections.length) fail('UPSTREAM_CHANGED', '首页没有可识别的视频分区');
         return { items: sections, next: null };
+      },
+      async listSection(params, ctx) {
+        const m = str(params.sectionId).match(/^cat:(\d+)$/);
+        if (!m) fail('INVALID_ARGUMENT', '未知首页分区');
+        const pg = Math.max(1, parseInt(str(params.cursor) || '1', 10) || 1);
+        const body = await api({ ac: 'list', t: m[1], pg: String(pg) }, ctx);
+        return { items: itemsOf(body.list), next: (num(body.pagecount) || 0) > pg ? String(pg + 1) : null };
       },
     },
 
     catalog: {
       async getCategories(params, ctx) {
-        const body = await api({ ac: 'list', pg: '1' }, ctx);
-        return categoriesOf(body.class);
+        const doc = await homeDoc(ctx), cats = [], seen = new Set();
+        for (const a of doc.select('a')) {
+          const m = str(a.attr('href')).match(/^\/index\.php\/vod\/type\/id\/(\d+)\.html$/);
+          const label = str(a.text());
+          if (m && label && label !== '更多' && !seen.has(m[1])) { seen.add(m[1]); cats.push({ id: m[1], label }); }
+        }
+        if (!cats.length) fail('UPSTREAM_CHANGED', '分类导航已变化');
+        return cats;
       },
       async list(params, ctx) {
         const tid = str(params && params.categoryId);
@@ -166,35 +192,41 @@ export default function (hg) {
         const body = await api({ ac: 'detail', ids: id }, ctx);
         const row = (body.list || [])[0];
         if (!row) fail('NOT_FOUND', '内容不存在');
-        const playRaw = str(row.vod_play_url);
-        const episodes = [];
-        let index = 0;
-        for (const seg of playRaw.split('#').filter(Boolean)) {
-          const cut = seg.indexOf('$');
-          const label = cut >= 0 ? seg.slice(0, cut) : String(index + 1);
-          const url = cut >= 0 ? seg.slice(cut + 1) : seg;
-          if (!/^https?:\/\//i.test(url)) continue;
-          index += 1;
-          episodes.push({
-            id: String(index) + '|' + url,
-            index,
-            episodeNumber: index,
-            label: label.trim() || ('第 ' + index + ' 集'),
-          });
+        const sources = str(row.vod_play_from).split('$$$');
+        const playlists = [];
+        for (const [sourceIndex, group] of str(row.vod_play_url).split('$$$').entries()) {
+          const episodes = [];
+          for (const seg of group.split('#').filter(Boolean)) {
+            const cut = seg.indexOf('$');
+            const label = cut >= 0 ? seg.slice(0, cut) : String(episodes.length + 1);
+            const url = cut >= 0 ? seg.slice(cut + 1) : seg;
+            if (!/^https?:\/\//i.test(url)) continue;
+            const index = episodes.length + 1;
+            episodes.push({
+              id: String(index) + '|' + url,
+              index,
+              episodeNumber: index,
+              label: label.trim() || ('第 ' + index + ' 集'),
+            });
+          }
+          if (!episodes.length) continue;
+          const source = str(sources[sourceIndex]);
+          playlists.push({ id: sourceIndex === 0 ? 'main' : (source || 'line-' + (sourceIndex + 1)), label: source || '默认', episodes });
         }
-        if (!episodes.length) fail('UPSTREAM_CHANGED', '未取到播放地址');
+        if (!playlists.length) fail('UPSTREAM_CHANGED', '未取到播放地址');
+        playlists.sort((a, b) => Number(b.episodes.some((e) => /\.m3u8(\?|$)/i.test(e.id))) - Number(a.episodes.some((e) => /\.m3u8(\?|$)/i.test(e.id))));
         const cover = str(row.vod_pic);
         const desc = str(row.vod_blurb) || str(row.vod_content);
         const tags = str(row.vod_class).split(/[,，/]/).map((s) => s.trim()).filter(Boolean);
         return {
           id,
           title: str(row.vod_name) || id,
-          type: episodes.length > 1 ? 'series' : 'movie',
+          type: playlists.some((p) => p.episodes.length > 1) ? 'series' : 'movie',
           ...(cover ? { cover } : {}),
           ...(desc ? { description: desc.replace(/<[^>]+>/g, '').slice(0, 2000) } : {}),
           ...(tags.length ? { tags: tags.slice(0, 8) } : {}),
           ...(num(String(row.vod_year || '').match(/\d{4}/)?.[0]) ? { year: num(String(row.vod_year).match(/\d{4}/)[0]) } : {}),
-          playlists: [{ id: 'main', label: '默认', episodes }],
+          playlists,
         };
       },
 
@@ -203,11 +235,13 @@ export default function (hg) {
         const cut = episodeId.indexOf('|');
         const url = cut >= 0 ? episodeId.slice(cut + 1) : '';
         if (!/^https?:\/\//i.test(url)) fail('UPSTREAM_CHANGED', '该集缺少播放地址');
+        const hls = /\.m3u8(\?|$)/i.test(url);
+        const direct = hls || /\.(?:mp4|m4v|webm|mov)(\?|$)/i.test(url);
         return {
           streams: [{
             url,
-            kind: 'media',
-            format: /\.m3u8(\?|$)/i.test(url) ? 'hls' : 'progressive',
+            kind: direct ? 'media' : 'page',
+            ...(direct ? { format: hls ? 'hls' : 'progressive' } : {}),
             headers: { Referer: origin() + '/', 'User-Agent': UA },
           }],
         };

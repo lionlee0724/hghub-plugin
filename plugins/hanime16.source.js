@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hanime16.source',
   name: 'H動漫 hanime16',
-  version: '1.0.1',
+  version: '1.0.2',
   protocol: 1,
   kind: 'source',
   description: 'hanime16 数据源：首页分区、类型与排序、搜索、详情，直连 1080P/720P/480P。',
@@ -16,7 +16,7 @@ const SORTS = [
   { value: '最新上市', label: '最新上市' },
   { value: '最新上傳', label: '最新上传' },
 ];
-const GENRES = ['裏番', '泡麵番', 'Motion Anime', '3DCG', '2.5D', '2D動畫', 'AI生成', 'MMD', 'Cosplay'];
+const GENRES = ['裏番', '泡麵番', 'Motion Anime', '3DCG', '2.5D', '2D動畫', 'AI生成', 'MMD', 'Cosplay', '新番預告'];
 
 const norm = s => (typeof s === 'string' ? s : '');
 const pageNo = cursor => {
@@ -105,11 +105,21 @@ export default hg => {
           const items = cardsOf(wrappers[i]);
           if (!title || !items.length || seen.has(title)) continue;
           seen.add(title);
-          sections.push({ id: `s${sections.length}`, title, layout: 'grid', items });
-          if (sections.length >= 8) break;
+          const href = norm(titles[i].attr('href'));
+          const path = href.replace(SITE, '');
+          const more = /^\/search\?/.test(path);
+          sections.push({ id: more ? `path:${path}` : `s${sections.length}`, title, layout: 'grid', items, more });
         }
         if (!sections.length) throw new hg.PluginError('UPSTREAM_CHANGED', '首页结构已变化');
         return { items: sections, next: null };
+      },
+      async listSection(params, ctx) {
+        const path = norm(params.sectionId).replace(/^path:/, '');
+        if (!/^\/search\?/.test(path)) throw new hg.PluginError('INVALID_ARGUMENT', '未知首页分区');
+        const want = pageNo(params.cursor);
+        const doc = await fetchDoc(`${path}&page=${want}`, ctx, 300);
+        const items = cardsOf(doc);
+        return { items, next: items.length && hasNext(doc, want + 1) ? String(want + 1) : null };
       },
     },
 

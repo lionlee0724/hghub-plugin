@@ -1,7 +1,7 @@
 export const meta = {
   id: 'duobo',
   name: '多播 duobo',
-  version: '1.0.3',
+  version: '1.0.4',
   protocol: 1,
   description: '多播 duobo.vip（草老板）：站内文章按日期与主播名匹配到对象存储里的 mp4，直接播放；分类、主播聚合、搜索。首次进入要建索引（约 10 秒），之后缓存 12 小时。',
   author: 'community',
@@ -557,12 +557,7 @@ export default function (hg) {
         const idx = await index(ctx);
         const sections = [];
         const latest = idx.posts.slice(0, 24);
-        sections.push({ id: 'latest', title: '最新', layout: 'grid', imageAspect: 'landscape', items: await toItems(latest, ctx), more: idx.posts.length > 24 });
-        const cats = [[614, '会员免费'], [25, '虎牙定制'], [27, 'CC定制']];
-        for (const [cid, label] of cats) {
-          const rows = rowsFor(idx, 'c:' + cid).slice(0, 12);
-          if (rows.length) sections.push({ id: 'c' + cid, title: label, layout: 'row', imageAspect: 'landscape', items: await toItems(rows, ctx), more: true });
-        }
+        sections.push({ id: 'latest', title: '最新推荐', layout: 'grid', imageAspect: 'landscape', items: await toItems(latest, ctx), more: idx.posts.length > 24 });
         return { items: sections, next: null };
       },
       async listSection(params, ctx) {

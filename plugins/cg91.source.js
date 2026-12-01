@@ -1,10 +1,10 @@
 export const meta = {
   id: 'cg91.source',
   name: '91吃瓜',
-  version: '1.0.2',
+  version: '1.0.4',
   protocol: 1,
   kind: 'source',
-  description: '91吃瓜网（91cg1.com）：二十五分类分页、搜索、详情多段视频；正文封面是 AES-128-CBC 密文，交给宿主原生 transform 解密；播放走 DPlayer 配置里的 HLS 直链。',
+  description: '91吃瓜网（91cg1.com）：视频分类分页、搜索、详情多段视频；正文封面是 AES-128-CBC 密文，交给宿主原生 transform 解密；播放走 DPlayer 配置里的 HLS 直链。',
   mature: true,
   linkDomains: ['91cg1.com', 'www.91cg1.com', 'pic.biacea.cn', 'op.micgqv.cn', 'qw.mkimfs.cn'],
   timeouts: { read: 25, playback: 30 },
@@ -52,13 +52,7 @@ const CATS = [
   { slug: 'sports-live', label: '体育直播' },
 ];
 
-const HOME_SECTIONS = [
-  { title: '最新更新', path: '' },
-  { title: '今日吃瓜', path: '/category/zxcghl/' },
-  { title: '必吃大瓜', path: '/category/bcdg/' },
-  { title: '网红黑料', path: '/category/whhl/' },
-  { title: '91探花', path: '/category/91th/' },
-];
+
 
 const DETAIL_RE = /^https?:\/\/(?:www\.)?91cg1\.com\/(?:archives|index\.php\/archives)\/(\d+)(?:\.html|\/)?/i;
 
@@ -101,6 +95,33 @@ export default hg => {
     const doc = hg.html.parse(await fetchText(path, ctx, ttl));
     if (!doc.select('a').length) throw new hg.PluginError('UPSTREAM_CHANGED', '页面结构异常，稍后重试');
     return doc;
+  }
+
+  let categoryCache = null;
+  async function categoriesOf(ctx) {
+    if (categoryCache) return categoryCache;
+    const doc = await fetchDoc('/', ctx, 900);
+    const out = [];
+    function category(link) {
+      const m = norm(link && link.attr('href')).match(/^\/category\/([^/]+)\/?$/);
+      const label = trim(link && link.text());
+      if (!m || !label || /^(?:tgqg|wish|contribution|sports-live)$/.test(m[1])) return null;
+      const old = CATS.findIndex(c => c.slug === m[1]);
+      return { id: old >= 0 ? String(old + 1) : 'slug:' + m[1], label };
+    }
+    for (const node of doc.select('#navbar li.category-level-0')) {
+      const button = node.first('button');
+      if (button) {
+        const children = node.select('ul a[href]').map(category).filter(Boolean);
+        if (children.length) out.push({ id: 'group:' + encodeURIComponent(trim(button.text())), label: trim(button.text()), children });
+      } else {
+        const item = category(node.first('a[href]'));
+        if (item) out.push(item);
+      }
+    }
+    if (!out.length) throw new hg.PluginError('UPSTREAM_CHANGED', '分类导航结构已变化');
+    categoryCache = out;
+    return out;
   }
 
   function cardsOf(root) {
@@ -156,36 +177,36 @@ export default hg => {
   return {
     home: {
       async getSections(params, ctx) {
-        const sections = [];
-        for (const sec of HOME_SECTIONS) {
-          let doc;
-          try {
-            doc = await fetchDoc(sec.path || '/', ctx, 900);
-          } catch (error) {
-            if (error && (error.code === 'CANCELLED' || error.code === 'RATE_LIMITED')) throw error;
-            continue;
-          }
-          const items = cardsOf(doc);
-          if (!items.length) continue;
-          sections.push({ id: `s${sections.length}`, title: sec.title, layout: 'grid', items });
-        }
+        const doc = await fetchDoc('/', ctx, 900);
+        const items = cardsOf(doc);
+        const sections = items.length ? [{ id: 'latest', title: '最新更新', layout: 'grid', items, more: hasNext(doc, '/page/2/') }] : [];
         if (!sections.length) throw new hg.PluginError('UPSTREAM_CHANGED', '首页结构已变化');
         return { items: sections, next: null };
+      },
+      async listSection(params, ctx) {
+        if (params.sectionId !== 'latest') throw new hg.PluginError('INVALID_ARGUMENT', '未知首页分区');
+        const page = pageNo(params.cursor);
+        const doc = await fetchDoc(page === 1 ? '/' : '/page/' + page + '/', ctx, 300);
+        const items = cardsOf(doc);
+        return { items, next: items.length && hasNext(doc, '/page/' + (page + 1) + '/') ? String(page + 1) : null };
       },
     },
 
     catalog: {
-      async getCategories() {
-        return CATS.map((c, i) => ({ id: String(i + 1), label: c.label }));
+      async getCategories(params, ctx) {
+        return categoriesOf(ctx);
       },
 
       async list(params, ctx) {
-        const id = norm(params.categoryId);
-        const idx = Number(id) - 1;
-        if (!Number.isInteger(idx) || idx < 0 || idx >= CATS.length) {
-          throw new hg.PluginError('INVALID_ARGUMENT', '分类 ID 不合法');
+        let id = norm(params.categoryId);
+        if (id.startsWith('group:')) {
+          const group = (await categoriesOf(ctx)).find(c => c.id === id);
+          if (!group) throw new hg.PluginError('INVALID_ARGUMENT', '分类 ID 不合法');
+          return { items: [], next: null };
         }
-        const cat = CATS[idx];
+        const idx = Number(id) - 1;
+        const cat = id.startsWith('slug:') && /^[a-z0-9-]+$/.test(id.slice(5)) ? { slug: id.slice(5) } : CATS[idx];
+        if (!cat) throw new hg.PluginError('INVALID_ARGUMENT', '分类 ID 不合法');
         const want = pageNo(params.cursor);
         const base = `/category/${cat.slug}/`;
         const doc = await fetchDoc(want === 1 ? base : `${base}${want}/`, ctx, 300);

@@ -1,7 +1,7 @@
 export const meta = {
   id: '91porn',
   name: '91porn',
-  version: '1.0.1',
+  version: '1.0.2',
   protocol: 1,
   description: '91porn（含镜像 sp2026.com，可在线路中切换）：分类、搜索、详情与 MP4 播放。',
   author: 'community',
@@ -285,12 +285,30 @@ export default function (hg) {
     home: {
       async getSections(params, ctx) {
         const html = await fetchHtml(origin() + '/index.php', ctx);
-        const sections = [{ id: 'featured', title: '精选推荐', layout: 'grid', items: parseCards(html) }];
-        try {
-          const hot = await listCategory('hot', 1, ctx);
-          if (hot.items.length) sections.push({ id: 'hot', title: '当前最热', layout: 'grid', items: hot.items });
-        } catch (e) { /* 次要分区失败不影响首页 */ }
+        const doc = hg.html.parse(html);
+        const heading = doc.first('h4.login_register_header');
+        const more = doc.select('a[href*="category=rf"]').some(function (a) { return /更多精华视频/.test(a.text()); });
+        const sections = [{ id: 'featured', title: heading ? heading.text() : '今日排行', layout: 'grid', items: parseCards(html), more }];
         return { items: sections.filter(function (s) { return s.items.length; }), next: null };
+      },
+      async listSection(params, ctx) {
+        if (params.sectionId !== 'featured') fail('INVALID_ARGUMENT', '未知首页分区');
+        let cursor = String(params.cursor || '');
+        if (!cursor) {
+          const html = await fetchHtml(origin() + '/index.php', ctx);
+          const links = hg.html.parse(html).select('a[href]');
+          for (const link of links) {
+            if (!/更多精华视频/.test(link.text())) continue;
+            const href = String(link.attr('href') || '').replace(/&amp;/g, '&');
+            const cat = href.match(/[?&]category=([a-z]+)/);
+            const page = href.match(/[?&]page=(\d+)/);
+            if (cat && page) { cursor = cat[1] + ':' + page[1]; break; }
+          }
+        }
+        const m = cursor.match(/^([a-z]+):(\d+)$/);
+        if (!m || catQuery(m[1]) === null) fail('UPSTREAM_CHANGED', '首页更多入口已变化');
+        const result = await listCategory(m[1], Number(m[2]), ctx);
+        return { items: result.items, next: result.next ? m[1] + ':' + result.next : null };
       },
     },
 

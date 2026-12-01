@@ -2,7 +2,7 @@ const origin = "https://www.kanmovie.com.cn";
 const fields = { id: /^[\w.-]+~\d+$/, hls: /\.m3u8$/i, video: /\.mp4$/i };
 
 export const meta = {
-  id: "local.kanmovie", name: "西瓜影视", version: "0.1.1", protocol: 1,
+  id: "local.kanmovie", name: "西瓜影视", version: "0.1.2", protocol: 1,
   homepage: "https://www.kanmovie.com.cn/", linkDomains: ["www.kanmovie.com.cn"],
 };
 
@@ -80,11 +80,34 @@ export default function (hg) {
     return { item: item(video, id), playlists };
   }
 
+  const categories = ['电影', '电视剧', '动漫', '综艺', '美剧', '日剧', '韩剧', '泰剧'].map(label => ({ id: label, label }));
+  async function catalogPage(categoryId, cursor, ctx) {
+    if (!categories.some(c => c.id === categoryId)) throw new hg.PluginError('INVALID_ARGUMENT', '分类 ID 无效');
+    const page = Math.max(1, Number(cursor) || 1);
+    const data = await request(origin + '/api/catalog', { type: categoryId, page }, ctx);
+    if (!Array.isArray(data.list)) throw new hg.PluginError('UPSTREAM_CHANGED', '分类列表结构已变化');
+    return { items: data.list.map(v => item(v)), total: Number(data.total), next: data.hasMore ? String(page + 1) : null };
+  }
+
   return {
+    catalog: {
+      getCategories() { return categories; },
+      list({ categoryId, cursor }, ctx) { return catalogPage(categoryId, cursor, ctx); },
+    },
     home: {
+      listSection({ sectionId, cursor }, ctx) {
+        if (!sectionId.startsWith('c:')) throw new hg.PluginError('INVALID_ARGUMENT', '首页分区无效');
+        return catalogPage(sectionId.slice(2), cursor, ctx);
+      },
       async getSections(_, ctx) {
-        const { videos } = await request(`${origin}/api/home`, undefined, ctx);
-        return { items: [{ id: "featured", title: "最新更新", layout: "grid", items: videos.slice(0, 40).map(v => item(v)) }] };
+        const { videos, categories: groups } = await request(`${origin}/api/home`, undefined, ctx);
+        if (!Array.isArray(videos)) throw new hg.PluginError('UPSTREAM_CHANGED', '首页列表结构已变化');
+        const items = [{ id: "featured", title: "最新更新", layout: "grid", items: videos.slice(0, 40).map(v => item(v)) }];
+        for (const [key, title] of [['动漫', '动漫'], ['电影', '电影'], ['电视剧', '剧集'], ['综艺', '综艺']]) {
+          const rows = groups && groups[key];
+          if (Array.isArray(rows) && rows.length) items.push({ id: 'c:' + key, title, layout: 'grid', items: rows.slice(0, 40).map(v => item(v)), more: true });
+        }
+        return { items, next: null };
       },
     },
     search: {

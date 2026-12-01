@@ -1,7 +1,7 @@
 export const meta = {
   id: 'tangxin.vlog',
   name: '糖心Vlog',
-  version: '1.0.2',
+  version: '1.0.3',
   protocol: 1,
   kind: 'source',
   description: '糖心Vlog 站点数据源：首页分区、演员与标签、全量索引搜索、m3u8 直连播放。',
@@ -16,7 +16,7 @@ const INDEX = `${SITE}/search-index.json`;
 const MEDIA = 'https://t.5gcdn.xyz/videos';
 const REFERER = 'https://tangxinvlog.app/';
 const ID_RE = /^[0-9a-f]{16,32}$|^\d+$/;
-const MAX_CHILDREN = 120;
+const MAX_CHILDREN = 100;
 
 const norm = s => (typeof s === 'string' ? s : '');
 const fold = s => norm(s).normalize('NFKC').toLowerCase();
@@ -110,17 +110,13 @@ export default hg => {
     return out;
   }
 
-  function index(ctx) {
+  async function index(ctx) {
     if (cache && Date.now() - cache.at < 600000) return cache.data;
-    const at = Date.now();
-    const data = (async () => {
-      const rows = await fetchIndex(ctx);
-      return { rows, normed: await buildNormed(rows) };
-    })().catch(err => {
-      if (cache && cache.at === at) cache = null;
-      throw err;
-    });
-    cache = { at, data };
+    const rows = await fetchIndex(ctx);
+    const normed = await buildNormed(rows);
+    if (ctx.signal && ctx.signal.aborted) throw new hg.PluginError('CANCELLED', '调用已取消');
+    const data = { rows, normed };
+    cache = { at: Date.now(), data };
     return data;
   }
 
@@ -133,7 +129,7 @@ export default hg => {
       if (!name) continue;
       map.set(name, (map.get(name) || 0) + 1);
     }
-    return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, MAX_CHILDREN);
+    return [...map.entries()].sort((a, b) => b[1] - a[1]);
   }
 
   function tagsOf(entries) {
@@ -143,7 +139,7 @@ export default hg => {
       if (!name) continue;
       map.set(name, (map.get(name) || 0) + 1);
     }
-    return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, MAX_CHILDREN);
+    return [...map.entries()].sort((a, b) => b[1] - a[1]);
   }
 
   function paged(rows, cursor, limit, builder) {
@@ -172,9 +168,9 @@ export default hg => {
     }).filter(Boolean);
   }
 
-  async function homePage(ctx) {
+  async function homePage(ctx, path) {
     const res = await hg.http.fetch({
-      url: `${SITE}/`,
+      url: SITE + (path || '/'),
       cache: { ttlSec: 1800, staleIfErrorSec: 86400 },
       signal: ctx.signal,
     });
@@ -186,48 +182,46 @@ export default hg => {
     home: {
       async getSections(params, ctx) {
         const doc = await homePage(ctx);
-        const sections = doc.select('section.section').slice(0, 8).map((section, i) => {
+        const sections = doc.select('section.section').map((section, i) => {
           const title = norm(section.first('h2') && section.first('h2').text());
-          return { id: `h${i}`, title, layout: 'grid', items: cardsFrom(section) };
+          const more = section.select('a[href]').some(a => /^\/(?:featured\/|a\/[^/]+\/|tag\/[^/]+\/)$/.test(norm(a.attr('href'))));
+          return { id: `h${i}`, title, layout: 'grid', items: cardsFrom(section), more };
         }).filter(s => s.items.length);
         if (!sections.length) throw new hg.PluginError('UPSTREAM_CHANGED', '首页结构已变化');
         return { items: sections, next: null };
       },
 
       async listSection(params, ctx) {
-        const doc = await homePage(ctx);
-        const i = Number(String(params.sectionId || '').replace(/^h/, ''));
-        const section = doc.select('section.section')[i];
-        if (!section) throw new hg.PluginError('INVALID_ARGUMENT', '未知的首页分区');
-        return { items: cardsFrom(section), next: null };
+        let path = norm(params.cursor);
+        if (!path) {
+          const doc = await homePage(ctx);
+          const match = norm(params.sectionId).match(/^h(\d+)$/);
+          const section = match && doc.select('section.section')[Number(match[1])];
+          const link = section && section.select('a[href]').find(a => /^\/(?:featured\/|a\/[^/]+\/|tag\/[^/]+\/)$/.test(norm(a.attr('href'))));
+          path = norm(link && link.attr('href'));
+        }
+        if (!/^\/(?:featured|a|tag)\//.test(path) || path.startsWith('//')) throw new hg.PluginError('INVALID_ARGUMENT', '分区入口无效');
+        const doc = await homePage(ctx, path), items = cardsFrom(doc);
+        const link = doc.select('a[href]').find(a => a.attr('rel') === 'next' || /^(?:下一页|下页|Next)\s*[→»›]?$/i.test(norm(a.text()).trim()));
+        const next = norm(link && link.attr('href'));
+        return { items, next: items.length && /^\/(?:featured|a|tag)\//.test(next) && next !== path ? next : null };
       },
     },
 
     catalog: {
       async getCategories(params, ctx) {
         const { rows: entries } = await index(ctx);
-        return [
-          {
-            id: 'authors',
-            label: '演员',
-            children: authorsOf(entries).map(([name, count]) => ({ id: `a:${name}`, label: `${name} (${count})` })),
-          },
-          {
-            id: 'tags',
-            label: '标签',
-            children: tagsOf(entries).map(([name, count]) => ({ id: `t:${name}`, label: `${name} (${count})` })),
-          },
-        ];
+        const groups = [];
+        for (const [kind, label, prefix, values] of [['authors', '演员', 'a:', authorsOf(entries)], ['tags', '标签', 't:', tagsOf(entries)]]) {
+          for (let i = 0; i < values.length; i += MAX_CHILDREN) groups.push({ id: i ? kind + ':' + i : kind, label: i ? label + '（' + (i + 1) + '–' + Math.min(i + MAX_CHILDREN, values.length) + '）' : label, children: values.slice(i, i + MAX_CHILDREN).map(([name, count]) => ({ id: prefix + name, label: name + ' (' + count + ')' })) });
+        }
+        return groups;
       },
 
       async list(params, ctx) {
         let raw = norm(params.categoryId);
-        // 宿主可能把分组节点（authors / tags）当分类传进来：落到它的第一个子项
-        if ((raw === 'authors' || raw === 'tags') && typeof this.getCategories === 'function') {
-          const groups = await this.getCategories(params, ctx);
-          const grp = (groups || []).find((g) => g && g.id === raw);
-          if (grp && Array.isArray(grp.children) && grp.children.length) raw = grp.children[0].id;
-        }
+        // 演员/标签页是目录，不冒充第一个演员或标签的视频列表。
+        if (/^(?:authors|tags)(?::\d+)?$/.test(raw)) return { items: [], next: null };
         const sep = raw.indexOf(':');
         if (sep < 1) throw new hg.PluginError('INVALID_ARGUMENT', '分类 ID 不合法');
         const kind = raw.slice(0, sep);

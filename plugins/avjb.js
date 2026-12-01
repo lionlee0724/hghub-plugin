@@ -1,7 +1,7 @@
 export const meta = {
   id: 'avjb',
   name: 'AVJB',
-  version: '1.0.1',
+  version: '1.0.2',
   protocol: 1,
   description: 'AVJB（avjb.com）：分类（运行时从站点分类页解析）、搜索、免费视频 HLS 播放。会员/金币/VIP 内容游客无法播放，已在列表中过滤。',
   author: 'community',
@@ -78,6 +78,21 @@ export default function (hg) {
       items.push(item);
     }
     return items;
+  }
+
+  const HOME_FEEDS = [
+    { id: 'for-you', title: '为你推荐', selector: '#home_feed_for_you' },
+    { id: 'new', title: '新片速递', selector: '[data-hf-section="new_arrivals"]' },
+    { id: 'most-popular', title: '本周热门', selector: '[data-hf-section="weekly_hot"]' },
+  ];
+  function homeFeed(doc, def) {
+    const node = doc.first(def.selector);
+    if (!node) fail('UPSTREAM_CHANGED', '首页分区结构已变化：' + def.title);
+    const link = def.id === 'for-you' ? node.first('#home_feed_for_you_pagination a[href]') : null;
+    const href = String(link && link.attr('href') || '').replace(/&amp;/g, '&');
+    const path = href.indexOf(SITE + '/') === 0 ? href.slice(SITE.length) : href;
+    const next = /^\/\?page=\d+(?:&feed_version=[A-Za-z0-9._-]+)?$/.test(path) ? path : null;
+    return { items: parseCards(node.outerHtml()), next };
   }
 
   function hasNext(html) { return /<li class="next">/.test(html); }
@@ -173,16 +188,23 @@ export default function (hg) {
   return {
     home: {
       async getSections(params, ctx) {
-        const defs = [['new', '最新更新', '/new/'], ['most-popular', '最多观看', '/most-popular/'], ['top-rated', '最高评分', '/top-rated/']];
-        const out = [];
-        for (let i = 0; i < defs.length; i++) {
-          try {
-            const html = await fetchHtml(SITE + defs[i][2], ctx);
-            const items = html ? parseCards(html) : [];
-            if (items.length) out.push({ id: defs[i][0], title: defs[i][1], layout: 'grid', imageAspect: 'landscape', items });
-          } catch (e) { if (!out.length && i === defs.length - 1) throw e; }
-        }
+        const html = await fetchHtml(SITE + '/', ctx);
+        if (!html) fail('UPSTREAM_CHANGED', '首页不存在');
+        const doc = hg.html.parse(html);
+        const out = HOME_FEEDS.map(function (def) {
+          const feed = homeFeed(doc, def);
+          return { id: def.id, title: def.title, layout: 'grid', imageAspect: 'landscape', items: feed.items, more: !!feed.next };
+        });
         return { items: out, next: null };
+      },
+      async listSection(params, ctx) {
+        const def = HOME_FEEDS.find(function (x) { return x.id === params.sectionId; });
+        if (!def) fail('INVALID_ARGUMENT', '未知首页分区');
+        const cursor = params.cursor || '/';
+        if (cursor !== '/' && !/^\/\?page=\d+(?:&feed_version=[A-Za-z0-9._-]+)?$/.test(cursor)) fail('INVALID_ARGUMENT', '首页游标无效');
+        const html = await fetchHtml(SITE + cursor, ctx);
+        if (!html) return { items: [], next: null };
+        return homeFeed(hg.html.parse(html), def);
       },
     },
 
@@ -194,18 +216,8 @@ export default function (hg) {
       },
       async list(params, ctx) {
         const id = (params && params.categoryId) || 'free';
-        let path = pathOfCategory(id);
-        if (!path) {
-        if (!path) {
-          // 宿主可能传分组节点（fixed / g:<n>），取它的第一个子分类
-          const tree = [{ id: 'fixed', label: '精选', children: FIXED }].concat(await loadCategories(ctx));
-          for (let i = 0; i < tree.length && !path; i++) {
-            if (tree[i].id !== id) continue;
-            const kids = tree[i].children || [];
-            for (let j = 0; j < kids.length && !path; j++) path = pathOfCategory(kids[j].id);
-          }
-        }
-        }
+        if (id === 'fixed' || /^g:\d+$/.test(id)) return { items: [], next: null };
+        const path = pathOfCategory(id);
         if (!path) fail('INVALID_ARGUMENT', '未知分类');
         return listPath(path, params && params.cursor, ctx);
       },

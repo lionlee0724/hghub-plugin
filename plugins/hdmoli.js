@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hdmoli',
   name: 'hdmoli',
-  version: '2.0.0',
+  version: '2.0.1',
   protocol: 1,
   description: 'HDmoli：电影/剧集/动画分类与搜索。站点已改为网盘资源站，播放会跳转夸克/百度网盘。',
   author: 'community',
@@ -138,9 +138,28 @@ export default function (hg) {
     endpoints: { list() { return [{ id: 'main', label: '主站', url: SITE }]; } },
 
     home: {
+      async listSection(params, ctx) {
+        const tab = TABS.find(t => t.type === params.sectionId);
+        if (!tab) fail('INVALID_ARGUMENT', '未知首页分区');
+        const page = pageOf(params.cursor);
+        const html = await fetchHtml(origin() + '/mlist/index' + tab.id + '-' + page + '.html', ctx);
+        const items = parseCards(html, tab.type);
+        return { items, next: items.length && html.indexOf('/mlist/index' + tab.id + '-' + (page + 1) + '.html') >= 0 ? String(page + 1) : null };
+      },
       async getSections(params, ctx) {
-        const html = await fetchHtml(origin() + '/mlist/index1-1.html', ctx);
-        return { items: [{ id: 'movie', title: '电影', layout: 'grid', items: parseCards(html, 'movie') }], next: null };
+        const html = await fetchHtml(origin() + '/', ctx);
+        const doc = hg.html.parse(html);
+        const items = [];
+        for (const head of doc.select('.myui-panel_hd')) {
+          const title = head.first('h2.title');
+          const tab = TABS.find(t => title && title.text().trim() === t.label);
+          const block = head.parent();
+          if (!tab || !block) continue;
+          const cards = parseCards(block.html(), tab.type);
+          if (cards.length) items.push({ id: tab.type, title: tab.label, layout: 'grid', items: cards, more: true });
+        }
+        if (!items.length) fail('UPSTREAM_CHANGED', '首页分区结构已变化');
+        return { items, next: null };
       },
     },
 

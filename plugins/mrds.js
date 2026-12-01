@@ -1,9 +1,9 @@
 export const meta = {
   id: 'mrds',
   name: '每日大赛',
-  version: '1.0.2',
+  version: '1.0.3',
   protocol: 1,
-  description: '每日大赛（mrds.com，吃瓜站，含多条镜像线路可切换）：15 个栏目、搜索、详情与 HLS 播放。',
+  description: '每日大赛（mrds.com，吃瓜站，含多条镜像线路可切换）：20 个栏目、搜索、详情与 HLS 播放。',
   author: 'community',
   kind: 'source',
   mature: true,
@@ -18,12 +18,13 @@ export const meta = {
 const SITE = 'https://mrds.com';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
-// 前 12 个来自 Swift 项目，全部实测可用；czds/omjp/tgds 是站点「热门大赛」导航里的真实栏目（实测各 ~28 条），为新增
+// 按站点当前分类导航顺序保留真实栏目 ID。
 const CATEGORIES = [
   ['mrds', '每日大赛'], ['ztds', '主题大赛'], ['rstt', '热搜吃瓜'], ['xazd', '校园学生'],
   ['blyp', '必撸大赛'], ['fctg', '反差泄密'], ['mhds', '网红黑料'], ['lqdp', '猎奇重口'],
   ['jdsj', 'AV看片'], ['mxwh', '明星大赛'], ['smdh', '动漫之家'], ['dypd', '影视国漫'],
-  ['czds', '寸止挑战'], ['omjp', '欧美精品'], ['tgds', '投稿原创'],
+  ['mtds', 'cos写真'], ['ysds', '声控ASMR'], ['czds', '寸止挑战'], ['hjds', '混剪PMV'],
+  ['tgds', '原创投稿'], ['omjp', '欧美精品'], ['qwcs', '全网参赛'], ['aijc', 'AI剧场'],
 ];
 
 

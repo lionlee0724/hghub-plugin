@@ -2,7 +2,7 @@ const origin = "https://ys.cxkjg.cn";
 const api = `${origin}/api/provide/vod`;
 
 export const meta = {
-  id: "local.cxkjg", name: "创享影视", version: "0.1.0", protocol: 1,
+  id: "local.cxkjg", name: "创享影视", version: "0.1.1", protocol: 1,
   homepage: "https://ys.cxkjg.cn/",
 };
 
@@ -65,10 +65,19 @@ export default function (hg) {
   return {
     home: {
       async getSections(_, ctx) {
-        const { items } = await page({}, ctx);
-        return { items: [{ id: "latest", title: "最新更新", layout: "grid", items, more: true }] };
+        const data = await request({}, ctx);
+        const sections = [];
+        for (const cat of data.class.filter(v => !v.type_pid)) {
+          const result = await page({ t: cat.type_id }, ctx);
+          if (result.items.length) sections.push({ id: 'c:' + cat.type_id, title: cat.type_name, layout: 'grid', items: result.items.slice(0, 12), more: !!result.next });
+        }
+        return { items: sections, next: null };
       },
-      listSection({ cursor }, ctx) { return page({ pg: cursor }, ctx); },
+      listSection({ sectionId, cursor }, ctx) {
+        if (sectionId === 'latest') return page({ pg: cursor }, ctx);
+        if (!/^c:\d+$/.test(sectionId)) throw new hg.PluginError('INVALID_ARGUMENT', '首页分区无效');
+        return page({ t: sectionId.slice(2), pg: cursor }, ctx);
+      },
     },
     catalog: {
       async getCategories(_, ctx) {

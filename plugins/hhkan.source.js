@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hhkan.source',
   name: '好好看',
-  version: '1.0.5',
+  version: '1.0.6',
   protocol: 1,
   kind: 'source',
   description: '好好看（hhkan1.com）：首页分区、五个频道、关键词搜索、详情与多线路 HLS。站点用 cdndefend 的 JS 挑战挡爬虫，插件里把那道 SHA1 工作量证明直接算出来拿 cookie，全程不需要浏览器。',
@@ -32,7 +32,7 @@ const HREF_PLAY_RE = /\/play\/(\d+)-(\d+)-(\d+)\.html/;
 
 const CATS = [
   { id: '1', label: '电影', type: 'movie' },
-  { id: '2', label: '电视剧', type: 'series' },
+  { id: '2', label: '连续剧', type: 'series' },
   { id: '3', label: '动漫', type: 'anime' },
   { id: '4', label: '综艺', type: 'variety' },
   { id: '6', label: '短剧', type: 'short' },
@@ -57,6 +57,7 @@ function cleanTitle(text) {
 
 export default function (hg) {
   let cookieCache = null;
+  const sectionPaths = new Map();
 
   function sha1Bytes(text) {
     return hg.crypto.digest('sha1', text);
@@ -388,6 +389,16 @@ export default function (hg) {
 
   return {
     home: {
+      async listSection(params, ctx) {
+        if (!sectionPaths.has(params.sectionId)) await this.getSections({}, ctx);
+        const path = params.cursor || sectionPaths.get(params.sectionId);
+        if (!path || !/^\/(?:channel|label|new)\//.test(path)) throw new hg.PluginError('INVALID_ARGUMENT', '首页分区地址无效');
+        const doc = await fetchDoc(path, ctx, 120);
+        const next = doc.select('a[href]').find(a => trim(a.text()) === '下一页');
+        const items = cardsOf(doc, 'other');
+        if (!items.length) throw new hg.PluginError('UPSTREAM_CHANGED', '首页更多页面未返回影片');
+        return { items, next: next ? next.attr('href') : null };
+      },
       async getSections(params, ctx) {
         let doc;
         try {
@@ -407,7 +418,11 @@ export default function (hg) {
           const items = cardsOf(root, 'other');
           if (!items.length) return;
           seen.add(name);
-          sections.push({ id: `s${sections.length}`, title: name.slice(0, 200), layout, items: items.slice(0, 24) });
+          const id = `s${sections.length}`;
+          const link = root.first('.section-header a[href]');
+          const path = link && link.attr('href');
+          if (path && /^\/(?:channel|label)\//.test(path)) sectionPaths.set(id, path);
+          sections.push({ id, title: name.slice(0, 200), layout, items: items.slice(0, 24), more: sectionPaths.has(id) });
         };
 
         // 首页由若干「标题 + 卡片区」组成，按顺序切片即可。
@@ -421,7 +436,7 @@ export default function (hg) {
           const title = trim(head && head.text()).replace(/\s*查看更多\s*$/, '');
           if (!title || title.length > 24) continue;
           push(title, block, sections.length === 0 ? 'row' : 'grid');
-          if (sections.length >= 6) break;
+
         }
 
         if (!sections.length) {
@@ -439,13 +454,15 @@ export default function (hg) {
 
       async list(params, ctx) {
         const tid = trim(params && params.categoryId);
-        if (!/^\d+$/.test(tid)) throw new hg.PluginError('INVALID_ARGUMENT', '分类 ID 不合法');
-        const page = pageNo(params && params.cursor);
-        const path = page > 1 ? `/channel/${tid}-${page}.html` : `/channel/${tid}.html`;
+        if (!CAT_TYPE.has(tid)) throw new hg.PluginError('INVALID_ARGUMENT', '分类 ID 不合法');
+        const cursor = trim(params && params.cursor);
+        if (cursor && !new RegExp('^/show/' + tid + '-[0-9A-Za-z_-]+\\.html$').test(cursor) && !/^\d+$/.test(cursor)) throw new hg.PluginError('INVALID_ARGUMENT', '分类游标无效');
+        const page = pageNo(cursor);
+        const path = cursor.startsWith('/show/') ? cursor : page > 1 ? '/show/' + tid + '-----3-' + page + '.html' : '/show/' + tid + '------.html';
         const doc = await fetchDoc(path, ctx, 120);
-        const items = cardsOf(doc, CAT_TYPE.get(tid) || 'other');
-        const out = { items };
-        if (items.length >= 24) out.next = String(page + 1);
+        const items = cardsOf(doc, CAT_TYPE.get(tid));
+        const next = doc.select('a[href]').find(a => trim(a.text()) === '下一页');
+        const out = { items, next: items.length && next ? next.attr('href') : null };
         return out;
       },
     },

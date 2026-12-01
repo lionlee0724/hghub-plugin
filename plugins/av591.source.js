@@ -1,7 +1,7 @@
 export const meta = {
   id: 'av591.source',
   name: '591AV',
-  version: '1.0.0',
+  version: '1.0.1',
   protocol: 1,
   kind: 'source',
   description: '591AV / PPP.Porn（591av.ws）：首页五个分区、三十三个分类的 from 翻页、搜索、详情与 HLS 直链；取流带 Referer，并按地址里的时间戳声明有效期。',
@@ -165,27 +165,52 @@ export default hg => {
             const items = cardsOf(block);
             if (!items.length) continue;
             seen.add(title);
-            sections.push({ id: `s${sections.length}`, title, layout: 'grid', items });
+            const moreLink = head && head.first('a[href]');
+            const href = norm(moreLink && moreLink.attr('href'));
+            const more = /^https:\/\/591av\.ws\/(?:new\/|pp1\/hot\/|categories\/[^/?]+\/)$/.test(href);
+            sections.push({ id: `s${sections.length}`, title, layout: 'grid', items, more });
           }
-        } catch (error) {
-          if (error && (error.code === 'CANCELLED' || error.code === 'RATE_LIMITED')) throw error;
-        }
+        } catch (error) { throw error; }
 
-        if (!sections.length) {
-          for (const sec of FALLBACK_SECTIONS) {
-            let doc;
-            try {
-              doc = await fetchDoc(sec.path, ctx, 600);
-            } catch (error) {
-              continue;
-            }
-            const items = cardsOf(doc);
-            if (!items.length) continue;
-            sections.push({ id: `s${sections.length}`, title: sec.title, layout: 'grid', items });
-          }
-        }
         if (!sections.length) throw new hg.PluginError('UPSTREAM_CHANGED', '首页结构已变化');
         return { items: sections, next: null };
+      },
+      async listSection(params, ctx) {
+        if (!/^s[0-5]$/.test(norm(params.sectionId))) throw new hg.PluginError('INVALID_ARGUMENT', '分区 ID 不合法');
+        let target = norm(params.cursor);
+        if (!target) {
+          const home = await fetchDoc('/pp1/', ctx, 900);
+          const seen = new Set(); let index = 0;
+          for (const block of home.select('section')) {
+            const head = block.first('h2');
+            const title = trim(head && head.text()).replace(/[✨\s]+$/, '').trim();
+            if (!title || seen.has(title) || !cardsOf(block).length) continue;
+            seen.add(title);
+            if ('s' + index++ !== params.sectionId) continue;
+            const link = head && head.first('a[href]');
+            target = norm(link && link.attr('href')).replace(/^https:\/\/591av\.ws/, '');
+            break;
+          }
+        }
+        if (!/^\/(?:new\/|pp1\/hot\/|categories\/[^/?]+\/)(?:\?from=\d+)?$/.test(target)) throw new hg.PluginError('INVALID_ARGUMENT', '分区列表地址无效');
+        const doc = await fetchDoc(target, ctx, 300);
+        const items = cardsOf(doc);
+        const base = target.split('?')[0];
+        const current = Number((target.match(/[?&]from=(\d+)/) || [])[1] || 1);
+        let next = null, offset = Infinity;
+        for (const link of doc.select('a[href]')) {
+          let href = norm(link.attr('href')).replace(/^https:\/\/591av\.ws/, '');
+          if (href.charAt(0) === '?') href = base + href;
+          if (href.split('?')[0] !== base) continue;
+          const m = href.match(/^([^?]+)\?from=(\d+)$/);
+          if (m && Number(m[2]) > current && Number(m[2]) < offset) { offset = Number(m[2]); next = href; }
+        }
+        for (const node of doc.select('[data-parameters]')) {
+          if (/pagination__item--disabled/.test(norm(node.attr('class')))) continue;
+          const m = norm(node.attr('data-parameters')).match(/(?:^|;)from:(\d+)(?:;|$)/);
+          if (m && Number(m[1]) > current && Number(m[1]) < offset) { offset = Number(m[1]); next = base + '?from=' + m[1]; }
+        }
+        return { items, next: items.length ? next : null };
       },
     },
 
@@ -201,7 +226,7 @@ export default hg => {
         }
         const cat = CATS[idx];
         const page = pageNo(params.cursor);
-        const from = (page - 1) * PAGE_SIZE;
+        const from = page > 1 ? page : 0;
         const path = `/categories/${cat.slug}/${from ? `?from=${from}` : ''}`;
         const doc = await fetchDoc(path, ctx, 300);
         const items = cardsOf(doc);

@@ -1,7 +1,7 @@
 export const meta = {
   id: 'xx9',
   name: '主播视频',
-  version: '1.0.3',
+  version: '1.0.4',
   protocol: 1,
   description: '主播视频（xx9.com）：点播源。分类、搜索、专题、详情与 HLS 播放。接口为 AES-ECB 加密网关（密钥按时间戳尾数轮换），自动获取 jwtToken 与游客 accessToken；封面为单字节 XOR 加密。',
   author: 'community',
@@ -395,6 +395,8 @@ export default function (hg) {
       },
       async list(params, ctx) {
         const cid = String((params && params.categoryId) || '');
+        if (/^p:\d+$/.test(cid)) return { items: [], next: null };
+        if (!/^g:\d+$/.test(cid)) fail('INVALID_ARGUMENT', '请选择具体分类');
         const sort = params && params.sort && /^[1-5]$/.test(params.sort) ? Number(params.sort) : 2;
         const q = { sortType: sort };
         if (cid.indexOf('g:') === 0) { q.groupIds = Number(cid.slice(2)); q.keyword = ''; q.keywordType = 1; }

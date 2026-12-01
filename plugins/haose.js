@@ -1,7 +1,7 @@
 export const meta = {
   id: 'haose',
   name: '好色TV',
-  version: '1.0.2',
+  version: '1.0.3',
   protocol: 1,
   description: '好色TV（boot.pirvmpmir.cc）：成人视频、好色短剧、好色黑料（图文帖内嵌视频）、精选分类与搜索。播放走站点 playback 接口，封面为 AES-CBC 加密图。',
   author: 'community',
@@ -88,9 +88,8 @@ export default function (hg) {
 
   // 下一页：以 <link rel="next"> 为准；越界页站点返回 404
   function nextHref(html) {
-    const m = html.match(/<link rel="next" href="([^"]+)"/);
-    if (!m) return '';
-    try { return new URL(m[1].replace(/&amp;/g, '&')).pathname; } catch (_) { return m[1]; }
+    const node = hg.html.parse(html).first('[rel="next"][href]');
+    return node ? node.attr('href') : '';
   }
 
   // ---- 列表卡片 ----
@@ -122,7 +121,7 @@ export default function (hg) {
   }
   function parseDramaCards(doc) {
     const out = [], seen = {};
-    const cards = doc.select('a.drama-card');
+    const cards = doc.select('a.drama-card, a.home-drama-card');
     for (let i = 0; i < cards.length; i++) {
       const a = cards[i];
       const m = (a.attr('href') || '').match(/\/drama\/(\d+)\//);
@@ -147,7 +146,7 @@ export default function (hg) {
   }
   function parseGossipCards(doc) {
     const out = [], seen = {};
-    const cards = doc.select('article.gossip-card');
+    const cards = doc.select('article.gossip-card, .home-gossip-card');
     for (let i = 0; i < cards.length; i++) {
       const c = cards[i];
       const a = c.first('a.gossip-card__cover') || c.first('a[href^="/gossip/"]');
@@ -171,6 +170,7 @@ export default function (hg) {
 
   // 栏目 → 路径与解析器
   const SECTIONS = {
+    latest: { path: '/videos/latest/', parse: parseVideoCards, pager: function (p) { return p > 1 ? '/video/page/' + p + '/' : '/videos/latest/'; } },
     video: { label: '成人视频', path: '/video/', parse: parseVideoCards, pager: function (p, sort) { return p > 1 ? '/video/page/' + p + '/' : '/video/'; }, sortable: true },
     drama: { label: '好色短剧', path: '/drama/', parse: parseDramaCards, pager: function (p) { return p > 1 ? '/drama/page/' + p + '/' : '/drama/'; }, sortable: true },
     gossip: { label: '好色黑料', path: '/gossip/', parse: parseGossipCards, pager: function (p) { return p > 1 ? '/gossip/page/' + p + '/' : '/gossip/'; }, sortable: true },
@@ -207,17 +207,19 @@ export default function (hg) {
       for (let p = 1; p <= 3; p++) {
         const html = await fetchHtml(origin() + '/tag/' + (p > 1 ? 'page/' + p + '/' : ''), ctx, true);
         if (!html) break;
-        const re = /href="\/tag\/([^"\/]+)\/"[^>]*>\s*([^<]{1,16}?)\s*</g;
-        let m;
-        while ((m = re.exec(html))) {
+        const doc = hg.html.parse(html);
+        for (const card of doc.select('a.tag-catalog__card[href]')) {
+          const m = String(card.attr('href') || '').match(/^\/tag\/([^/]+)\/$/);
+          if (!m) continue;
           let name; try { name = decodeURIComponent(m[1]); } catch (_) { name = m[1]; }
-          if (name === 'page' || seen[name]) continue;
+          if (seen[name]) continue;
           seen[name] = 1;
-          out.push({ id: 't:' + name, label: clean(m[2]) || name });
+          const heading = card.first('h2');
+          out.push({ id: 't:' + name, label: clean(heading && heading.text()) || name });
         }
         if (!/rel="next"/.test(html)) break;
       }
-    } catch (_) {}
+    } catch (error) { if (ctx && ctx.signal && ctx.signal.aborted) throw error; }
     tagCache = out;
     return out;
   }
@@ -225,22 +227,26 @@ export default function (hg) {
   return {
     home: {
       async getSections(params, ctx) {
+        const html = await fetchHtml(origin() + '/', ctx);
+        const doc = hg.html.parse(html);
         const sections = [];
-        const v = await listSection('video', 'hot', '1', ctx);
-        if (v.items.length) sections.push({ id: 'video', title: '热门视频', layout: 'grid', imageAspect: 'landscape', items: v.items, more: !!v.next });
-        try {
-          const d = await listSection('drama', 'hot', '1', ctx);
-          if (d.items.length) sections.push({ id: 'drama', title: '好色短剧', layout: 'row', imageAspect: 'portrait', items: d.items, more: !!d.next });
-        } catch (_) {}
-        try {
-          const g = await listSection('gossip', 'new', '1', ctx);
-          if (g.items.length) sections.push({ id: 'gossip', title: '好色黑料', layout: 'grid', imageAspect: 'landscape', items: g.items, more: !!g.next });
-        } catch (_) {}
+        for (const block of doc.select('section.home-page-v2__section')) {
+          const head = block.first('h2');
+          const title = clean(head && head.text());
+          const more = block.first('header a[href]');
+          const path = more && more.attr('href');
+          const key = path === '/videos/latest/' ? 'latest' : path === '/video/' ? 'video' : path === '/drama/' ? 'drama' : path === '/gossip/' ? 'gossip' : '';
+          if (!key) continue;
+          const items = key === 'drama' ? parseDramaCards(block) : key === 'gossip' ? parseGossipCards(block) : parseVideoCards(block);
+          if (items.length) sections.push({ id: key, title, layout: key === 'drama' ? 'row' : 'grid', imageAspect: key === 'drama' ? 'portrait' : 'landscape', items, more: true });
+        }
+        if (!sections.length) fail('UPSTREAM_CHANGED', '首页分区结构已变化');
         return { items: sections, next: null };
       },
       async listSection(params, ctx) {
         const id = String(params.sectionId || 'video');
-        return listSection(SECTIONS[id] ? id : 'video', id === 'gossip' ? 'new' : 'hot', params.cursor, ctx);
+        if (!SECTIONS[id]) fail('INVALID_ARGUMENT', '未知首页分区');
+        return listSection(id, 'new', params.cursor, ctx);
       },
     },
 

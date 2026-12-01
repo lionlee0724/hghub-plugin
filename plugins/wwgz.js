@@ -1,7 +1,7 @@
 export const meta = {
   id: 'wwgz',
   name: '农民影视',
-  version: '1.0.3',
+  version: '1.0.4',
   protocol: 1,
   description: '农民影视：分类、搜索、多线路详情与 nmvod 播放解析。',
   author: 'community',
@@ -22,6 +22,8 @@ const TABS = [
   { id: '3', label: '综艺', type: 'variety' },
   { id: '4', label: '动漫', type: 'anime' },
   { id: '26', label: '短剧', type: 'short' },
+  { id: '20', label: '小姐姐', type: 'movie' },
+  { id: '31', label: '音乐', type: 'other' },
 ];
 
 export default function (hg) {
@@ -99,6 +101,12 @@ export default function (hg) {
     return items;
   }
 
+  function nextPagePath(html) {
+    const doc = hg.html.parse(html);
+    const link = doc.select('.page a').find(a => a.text().trim() === '下一页');
+    return link && link.attr('href') || '';
+  }
+
   function guessFormat(url) {
     if (/\.m3u8(\?|$)/i.test(url)) return 'hls';
     if (/\.mp4(\?|$)/i.test(url)) return 'progressive';
@@ -110,8 +118,30 @@ export default function (hg) {
 
     home: {
       async getSections(params, ctx) {
-        const html = await fetchHtml(origin() + '/vod-list-id-1-pg-1-order--by-time-class-0-year-0-letter--area--lang-.html', ctx);
-        return { items: [{ id: 'movie', title: '电影', layout: 'grid', items: parseCards(html, 'movie') }], next: null };
+        const doc = hg.html.parse(await fetchHtml(origin() + '/', ctx));
+        const sections = [];
+        const blocks = doc.select('section.mod');
+        for (let i = 0; i < blocks.length; i++) {
+          const head = blocks[i].first('.mod-hd .item-title');
+          const title = head && head.text().trim(), items = parseCards(blocks[i].outerHtml());
+          if (!title || !items.length) continue;
+          sections.push({ id: 'home:' + i, title, layout: 'grid', items, more: !!blocks[i].first('.mod-hd a[href]') });
+        }
+        if (!sections.length) fail('UPSTREAM_CHANGED', '首页没有可识别的视频分区');
+        return { items: sections, next: null };
+      },
+      async listSection(params, ctx) {
+        let href = params.cursor;
+        if (!href) {
+          const doc = hg.html.parse(await fetchHtml(origin() + '/', ctx));
+          const m = String(params.sectionId || '').match(/^home:(\d+)$/);
+          const block = m && doc.select('section.mod')[Number(m[1])];
+          const link = block && block.first('.mod-hd a[href]');
+          href = link && link.attr('href');
+        }
+        if (!href || href.charAt(0) !== '/' || href.startsWith('//')) fail('INVALID_ARGUMENT', '分区入口无效');
+        const html = await fetchHtml(origin() + href, ctx), items = parseCards(html);
+        return { items, next: items.length ? nextPagePath(html) || null : null };
       },
     },
 
@@ -125,7 +155,7 @@ export default function (hg) {
         const url = origin() + '/vod-list-id-' + id + '-pg-' + page + '-order--by-time-class-0-year-0-letter--area--lang-.html';
         const html = await fetchHtml(url, ctx);
         const items = parseCards(html, typeOf(id));
-        return { items, next: items.length ? String(page + 1) : null };
+        return { items, next: items.length && nextPagePath(html) ? String(page + 1) : null };
       },
     },
 

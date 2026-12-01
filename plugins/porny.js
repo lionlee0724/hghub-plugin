@@ -1,7 +1,7 @@
 export const meta = {
   id: 'porny',
   name: '91Porny（九色）',
-  version: '1.0.1',
+  version: '1.0.2',
   protocol: 1,
   description: '91Porny / 九色（91porny.com）：14 个榜单分类、搜索、详情与 HLS 播放。',
   author: 'community',
@@ -20,10 +20,10 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 
 // 14 个分类均 2026-11 实测各返回 24 条
 const CATEGORIES = [
-  ['hot-list', '当前最热'], ['top-list', '本月最热'], ['top-last', '上月最热'], ['latest', '最新'],
-  ['ori', '原创'], ['hd', '高清'], ['long-list', '10分钟以上'], ['longer-list', '20分钟以上'],
-  ['recent-favorite', '最近收藏'], ['top-favorite', '收藏最多'], ['most-favorite', '本月收藏'],
-  ['month-discuss', '本月讨论'], ['recent-rating', '最近好评'], ['nonpaid', '免费'],
+  ['latest', '最近更新'], ['hd', '高清视频'], ['recent-favorite', '最近加精'], ['hot-list', '当前最热'],
+  ['recent-rating', '最近得分'], ['nonpaid', '非付费'], ['ori', '91原创'], ['long-list', '10分钟以上'],
+  ['longer-list', '20分钟以上'], ['month-discuss', '本月讨论'], ['top-favorite', '本月收藏'],
+  ['most-favorite', '收藏最多'], ['top-list', '本月最热'], ['top-last', '上月最热'],
 ];
 
 export default function (hg) {

@@ -2,7 +2,7 @@
 // 站点是 Nuxt SPA + 自建 REST API（/api/v1/*），792 部 BL / 真人 / AI 成人短剧。
 // 关键链路：
 //   游客：POST /api/v1/auth/guest → data.access_token（JWT，2 小时）
-//   列表：GET  /api/v1/works?page=N&category_id=<uuid>
+//   列表：GET  /api/v1/works?offset=N&limit=20&category_id=<uuid>
 //   详情：GET  /api/v1/works/<id>  分集：GET /api/v1/works/<id>/episodes
 //   权限：GET  /api/v1/works/<id>/episodes/<id>/access
 //   取流：POST /api/v1/works/<id>/episodes/<id>/playback
@@ -12,7 +12,7 @@
 export const meta = {
   id: 'gscenes',
   name: '基色短剧',
-  version: '0.1.0',
+  version: '0.1.1',
   protocol: 1,
   description: '基色短剧 GScenes（x4bny.cc）：BL / 真人 / AI 成人短剧，分类、搜索、详情与 HLS 播放。VIP 作品按协议返回 CONTENT_LOCKED。',
   author: 'lionlee0724',
@@ -29,6 +29,13 @@ export const meta = {
 const SITE = 'https://www.x4bny.cc';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const TOKEN_KEY = 'gscenes:token';
+const HOME_SECTIONS = [
+  { id: 'latest', title: '最新上线' },
+  { id: 'hot', title: '正在热播', type: 'rb' },
+  { id: 'original', title: '原创剧集', type: 'yc' },
+  { id: 'purchased', title: '最多购买', type: 'gm' },
+  { id: 'limited', title: '限时免费', type: 'xm' },
+];
 
 export default function (hg) {
   function origin() {
@@ -128,30 +135,64 @@ export default function (hg) {
     return { items: items, total: total };
   }
 
+  let cachedLibraryFilters = null;
+  async function libraryFilters(ctx) {
+    if (!cachedLibraryFilters) cachedLibraryFilters = await api('/library/filters', ctx);
+    return cachedLibraryFilters;
+  }
+
+  function pageParams(params) {
+    const requested = Math.max(1, Math.min(100, Math.floor(Number(params && params.limit) || 20)));
+    const cursor = String((params && params.cursor) || '');
+    if (cursor.charAt(0) === '{') {
+      let saved;
+      try { saved = JSON.parse(cursor); } catch (e) { fail('INVALID_ARGUMENT', '分页游标无效'); }
+      if (!saved || !Number.isInteger(saved.offset) || saved.offset < 0 || !Number.isInteger(saved.limit) || saved.limit < 1 || saved.limit > 100) fail('INVALID_ARGUMENT', '分页游标无效');
+      return saved;
+    }
+    const page = Math.max(1, parseInt(cursor || '1', 10) || 1);
+    return { offset: (page - 1) * requested, limit: requested };
+  }
+
+  function worksPage(data, paging) {
+    const rows = data && data.items ? data.items : [];
+    const items = itemsOf(rows);
+    const total = Number(data && data.total) || 0;
+    const offset = paging.offset + rows.length;
+    return { items: items, total: total, next: rows.length && offset < total ? JSON.stringify({ offset: offset, limit: paging.limit }) : null };
+  }
+
+  async function sectionWorks(section, paging, ctx, excludeIds) {
+    let query = 'limit=' + paging.limit + '&offset=' + paging.offset;
+    if (!section.type) return api('/works?' + query + '&sort=new', ctx);
+    query += '&type=' + section.type;
+    if (excludeIds && excludeIds.length) query += '&exclude_ids=' + encodeURIComponent(excludeIds.join(','));
+    return api('/home/works?' + query, ctx);
+  }
+
   return {
     endpoints: { list() { return [{ id: 'main', label: '主站', url: SITE }]; } },
 
     home: {
       async getSections(params, ctx) {
+        if (params && params.cursor) return { items: [], next: null };
         const sections = [];
-        try {
-          const rec = await listWorks('page=1&pageSize=20', ctx);
-          if (rec.items.length) sections.push({ id: 'latest', title: '最新上架', layout: 'grid', imageAspect: 'portrait', items: rec.items });
-        } catch (e) { /* 单分区失败忽略 */ }
-        try {
-          const rank = await api('/rankings', ctx);
-          const list = (rank && rank.items ? rank.items : []).map(function (row) { return row.work || row; });
-          const items = itemsOf(list);
-          if (items.length) sections.push({ id: 'ranking', title: '总榜', layout: 'grid', imageAspect: 'portrait', items: items });
-        } catch (e) { /* 单分区失败忽略 */ }
-        try {
-          const hot = await api('/search/hot-works', ctx);
-          const list = (hot && hot.items ? hot.items : []).map(function (row) { return row.item || row.work || row; });
-          const items = itemsOf(list);
-          if (items.length) sections.push({ id: 'hot', title: '热搜', layout: 'grid', imageAspect: 'portrait', items: items });
-        } catch (e) { /* 单分区失败忽略 */ }
+        const excludeIds = [];
+        for (const section of HOME_SECTIONS) {
+          const data = await sectionWorks(section, { offset: 0, limit: 12 }, ctx, excludeIds);
+          const items = itemsOf(data && data.items);
+          if (items.length) sections.push({ id: section.id, title: section.title, layout: 'grid', imageAspect: 'portrait', items: items, more: true });
+          for (const item of items) excludeIds.push(item.id);
+        }
         if (!sections.length) fail('UPSTREAM_CHANGED', '首页没有取到内容');
         return { items: sections, next: null };
+      },
+
+      async listSection(params, ctx) {
+        const section = HOME_SECTIONS.find(function (s) { return s.id === params.sectionId; });
+        if (!section) fail('INVALID_ARGUMENT', '分区 ID 不合法');
+        const paging = pageParams(params);
+        return worksPage(await sectionWorks(section, paging, ctx), paging);
       },
     },
 
@@ -163,26 +204,51 @@ export default function (hg) {
           if (!c.id || !c.name || c.is_active === false) continue;
           out.push({ id: 'cat:' + c.id, label: c.name });
         }
-        try {
-          const genres = await api('/genres', ctx);
-          for (const g of (genres && genres.items ? genres.items : []).slice(0, 20)) {
-            if (!g.name) continue;
-            out.push({ id: 'genre:' + g.name, label: '题材·' + g.name });
-          }
-        } catch (e) { /* 题材失败不影响分类 */ }
+        const seen = {};
+        function addGenre(g) {
+          if (!g || !g.name || seen[g.name]) return;
+          seen[g.name] = true;
+          out.push({ id: 'genre:' + g.name, label: '题材·' + g.name });
+        }
+        const genres = await api('/genres', ctx);
+        for (const g of (genres && genres.items ? genres.items : [])) addGenre(g);
+        // 剧库的公开筛选项还包含暂未关联作品的标签，不能按作品数隐藏。
+        const filters = await libraryFilters(ctx);
+        for (const g of (filters && filters.tags ? filters.tags : [])) addGenre(g);
+        for (const dimension of (filters && filters.dimensions ? filters.dimensions : [])) {
+          for (const g of (dimension.tags || [])) addGenre(g);
+        }
         if (!out.length) fail('UPSTREAM_CHANGED', '没有取到分类');
-        return out;
+        if (out.length <= 100) return out;
+        const roots = out.filter(function (c) { return c.id.indexOf('cat:') === 0; });
+        const tags = out.filter(function (c) { return c.id.indexOf('genre:') === 0; });
+        // 宿主每层最多 100 项、最多两层；仅增加目录，保留全部叶 ID 和顺序。
+        if (roots.length + Math.ceil(tags.length / 100) > 100) fail('UPSTREAM_CHANGED', '分类数量超过宿主支持范围');
+        for (let i = 0; i < tags.length; i += 100) {
+          roots.push({ id: 'genre-group:' + (i / 100 + 1), label: '题材（' + (i + 1) + '–' + Math.min(i + 100, tags.length) + '）', children: tags.slice(i, i + 100) });
+        }
+        return roots;
       },
 
       async list(params, ctx) {
         const raw = String((params && params.categoryId) || '');
-        const page = Math.max(1, parseInt(String((params && params.cursor) || '1'), 10) || 1);
-        let query = 'page=' + page + '&pageSize=20';
-        if (raw.indexOf('cat:') === 0) query += '&category_id=' + encodeURIComponent(raw.slice(4));
-        else if (raw.indexOf('genre:') === 0) query += '&tag=' + encodeURIComponent(raw.slice(6));
-        const res = await listWorks(query, ctx);
-        const hasMore = res.total > page * 20;
-        return { items: res.items, next: hasMore && res.items.length ? String(page + 1) : null };
+        if (/^genre-group:[1-9]\d*$/.test(raw)) return { items: [], next: null };
+        const paging = pageParams(params);
+        let query = 'offset=' + paging.offset + '&limit=' + paging.limit;
+        let endpoint = '/works';
+        if (raw.indexOf('cat:') === 0) {
+          endpoint = '/library/works';
+          query += '&sort=hot&category_id=' + encodeURIComponent(raw.slice(4));
+        } else if (raw.indexOf('genre:') === 0) {
+          const name = raw.slice(6);
+          const filters = await libraryFilters(ctx);
+          const tag = (filters && filters.tags ? filters.tags : []).find(function (t) { return t.name === name; });
+          if (tag && tag.id) {
+            endpoint = '/library/works';
+            query += '&sort=hot&content_tag_ids=' + encodeURIComponent(tag.id);
+          } else query += '&tag=' + encodeURIComponent(name);
+        } else if (raw) fail('INVALID_ARGUMENT', '分类 ID 不合法');
+        return worksPage(await api(endpoint + '?' + query, ctx), paging);
       },
     },
 

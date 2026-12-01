@@ -1,7 +1,7 @@
 export const meta = {
   id: 'xingya',
   name: '星芽短剧',
-  version: '1.0.5',
+  version: '1.0.6',
   protocol: 1,
   description: '星芽短剧 App 接口：分类、搜索、详情与直链播放。登录令牌保存在插件存储中。',
   author: 'community',
@@ -81,7 +81,7 @@ export default function (hg) {
     }
   }
 
-  async function getToken() {
+  async function getToken(ctx) {
     const cached = await hg.storage.get('xingya-token');
     if (cached && typeof cached === 'string') {
       const exp = decodeJwtExp(cached);
@@ -97,6 +97,7 @@ export default function (hg) {
       responseType: 'json',
       timeoutMs: 25000,
       retry: 2,
+      signal: ctx && ctx.signal,
     });
     if (!res.ok) fail('UPSTREAM_ERROR', '登录暂时不可用（HTTP ' + res.status + '）');
     const token = res.data && res.data.data && res.data.data.token;
@@ -105,14 +106,14 @@ export default function (hg) {
     return token;
   }
 
-  async function authHeaders() {
+  async function authHeaders(ctx) {
     const h = baseHeaders();
-    h.authorization = await getToken();
+    h.authorization = await getToken(ctx);
     return h;
   }
 
   async function getJson(url, ctx, label, opt) {
-    const headers = await authHeaders();
+    const headers = await authHeaders(ctx);
     const req = {
       url,
       headers,

@@ -1,10 +1,10 @@
 export const meta = {
   id: 'huangguoac',
   name: '黄果漫剧',
-  version: '0.1.2',
+  version: '0.1.3',
   protocol: 1,
   kind: 'source',
-  description: '黄果漫剧（huangguoac.net 为官方地址发布页，内容在 huangguoac.com 及其镜像）：AI 成人短剧、里番动漫、日漫、韩漫。每集页面的 SSR 里直接内嵌带签名的 HLS 地址，游客即可播放，不用登录也不消耗金币，一部作品的全部集数都能直接看。',
+  description: '黄果漫剧：原创漫剧、里番动漫、成人短剧三个视频栏目；按站点实际首页与分类获取作品，支持分集 HLS 播放、AES 封面与分集缩略图。huangguoac.net 为地址发布页。',
   mature: true,
   linkDomains: ['huangguoac.net', 'huangguoac.com', 'ctvr2.zeemeodb.cc', 'vt8f.zeemeodb.cc', 'i5g1.zeemeodb.cc'],
   defaultHeaders: {
@@ -60,9 +60,9 @@ export default function (hg) {
   }
 
   const CATS = [
-    { id: 'duanju', label: '成人短剧' },
-    { id: 'ai-manju', label: 'AI漫剧' },
+    { id: 'ai-manju', label: '原创漫剧' },
     { id: 'lifan-dongman', label: '里番动漫' },
+    { id: 'duanju', label: '成人短剧' },
   ];
 
   // riman / hanman 是漫画（/comic/ 链接），没有视频流，不收。
@@ -171,9 +171,10 @@ export default function (hg) {
   }
 
   async function listPage(catId, page, ctx) {
-    const path = page > 1 ? `/${catId}/${page}/` : `/${catId}/`;
+    const path = page > 1 ? `/${catId}/${page}/` : catId === 'recommend' ? '/recommend' : `/${catId}/`;
     const html = await fetchText(path, ctx, 180);
-    const items = uniq(cardsOf(html));
+    const active = html.replace(/<template\b[^>]*>[\s\S]*?<\/template>/gi, '');
+    const items = uniq(cardsOf(active));
     const totalPages = Number((html.match(/data-pages="(\d+)"/) || [])[1] || 0);
     return { items, totalPages };
   }
@@ -254,24 +255,23 @@ export default function (hg) {
 
   return {
     home: {
+      async listSection(params, ctx) {
+        const cat = params.sectionId === 'recommend' ? { id: 'recommend' } : CATS.find(c => 'c' + c.id === params.sectionId);
+        if (!cat) throw new hg.PluginError('INVALID_ARGUMENT', '首页分区无效');
+        const page = pageNo(params.cursor);
+        const data = await listPage(cat.id, page, ctx);
+        return { items: data.items, next: page < data.totalPages ? String(page + 1) : null };
+      },
       async getSections(params, ctx) {
+        const html = await fetchText('/', ctx, 180);
         const sections = [];
-        for (const cat of CATS) {
-          let items = [];
-          try {
-            const r = await listPage(cat.id, 1, ctx);
-            items = r.items;
-          } catch (error) {
-            if (error && error.code === 'CANCELLED') throw error;
-            continue;
-          }
-          if (!items.length) continue;
-          sections.push({
-            id: `c${cat.id}`,
-            title: cat.label,
-            layout: sections.length === 0 ? 'row' : 'grid',
-            items: items.slice(0, 24),
-          });
+        for (const m of html.matchAll(/<section class="hg-section">([\s\S]*?)<\/section>/g)) {
+          const heading = (m[1].match(/<h2>([^<]+)<\/h2>/) || [])[1];
+          const href = (m[1].match(/class="hg-see-more" href="([^"]+)"/) || [])[1];
+          const cat = href === '/recommend' ? { id: 'recommend', label: heading } : CATS.find(c => href === '/' + c.id + '/');
+          if (!cat) continue;
+          const items = uniq(cardsOf(m[1]));
+          if (items.length) sections.push({ id: cat.id === 'recommend' ? 'recommend' : 'c' + cat.id, title: heading || cat.label, layout: sections.length === 0 ? 'row' : 'grid', items, more: true });
         }
         if (!sections.length) throw new hg.PluginError('UPSTREAM_ERROR', '首页各分区都取不到内容');
         return { items: sections, next: null };

@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hkdoll',
   name: '玩偶姐姐',
-  version: '1.0.5',
+  version: '1.0.6',
   protocol: 1,
   description: '玩偶姐姐：分类、搜索、详情与 XOR 解密播放。',
   author: 'community',
@@ -165,9 +165,34 @@ export default function (hg) {
     endpoints: { list() { return [{ id: 'main', label: '主站', url: SITE }]; } },
 
     home: {
+      async listSection(params, ctx) {
+        const id = params && params.sectionId;
+        if (!id) fail('INVALID_ARGUMENT', '缺少首页分区 ID');
+        const page = pageOf(params && params.cursor);
+        let url = id === 'latest' ? origin() + '/latest/' : absUrl(id);
+        if (page > 1) url = url.replace(/\/?$/, '/') + page + '.html';
+        const html = await fetchHtml(url, ctx);
+        const items = parseCards(html);
+        return { items, next: items.length && hasNext(html, page) ? String(page + 1) : null };
+      },
       async getSections(params, ctx) {
         const html = await fetchHtml(origin() + '/', ctx);
-        return { items: [{ id: 'latest', title: '最新', layout: 'grid', items: parseCards(html) }], next: null };
+        const doc = hg.html.parse(html);
+        const items = [];
+        for (const head of doc.select('.page-title-box')) {
+          const title = head.first('h1, h2');
+          const more = head.first('a[href]');
+          const block = head.parent();
+          if (!title || !more || !block) continue;
+          const href = absUrl(more.attr('href'));
+          if (href.indexOf(origin() + '/') !== 0) continue;
+          const cards = parseCards(block.html());
+          if (!cards.length) continue;
+          // HongkongDoll 更多页当前无影片，保留首页预览但不暴露空入口。
+          items.push({ id: href === origin() + '/latest/' ? 'latest' : href, title: title.text().trim(), layout: 'grid', items: cards, more: href !== origin() + '/star/hongkongdoll/' });
+        }
+        if (!items.length) fail('UPSTREAM_CHANGED', '未找到首页分区');
+        return { items, next: null };
       },
     },
 

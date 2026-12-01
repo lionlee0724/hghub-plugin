@@ -1,7 +1,7 @@
 export const meta = {
   id: 'j18',
   name: '18J.TV',
-  version: '1.0.1',
+  version: '1.0.2',
   protocol: 1,
   description: '18J.TV（18j.tv）：分类（运行时从 /label/sort/ 解析，内置兜底）、搜索、短剧多集、HLS 播放。',
   author: 'community',
@@ -195,21 +195,13 @@ export default function (hg) {
       async getCategories(params, ctx) { return loadCategories(ctx); },
       async list(params, ctx) {
         const id = (params && params.categoryId) || 'p:/label/hot/by/time/';
+        if (id === 'hot' || /^g:\d+$/.test(id)) return { items: [], next: null };
         const cur = params && params.cursor;
         if (cur) {
           if (cur.charAt(0) !== '/') fail('INVALID_ARGUMENT', '游标无效');
           return listPath(cur, ctx);
         }
-        let path = pathOfCategory(id);
-        if (!path) {
-          // 宿主可能把分组节点（g:/hot）当分类传进来，取它的第一个子分类
-          const tree = await loadCategories(ctx);
-          for (let i = 0; i < tree.length && !path; i++) {
-            if (tree[i].id !== id) continue;
-            const kids = tree[i].children || [];
-            for (let j = 0; j < kids.length && !path; j++) path = pathOfCategory(kids[j].id);
-          }
-        }
+        const path = pathOfCategory(id);
         if (!path) fail('INVALID_ARGUMENT', '未知分类');
         return listPath(path, ctx);
       },

@@ -41,7 +41,7 @@ plugins/<插件ID>.js    单文件插件源码，ES 模块，meta.id/version 与
 
 ## 当前修复记录
 
-见 `FIXES.md`。
+见 `FIXES.md`。2026-12-01 的最新逐站状态与黄果网络检查见 [首页与分类审计](docs/catalog-audit-2026-12-01.md)；下方早期记录以该审计的当前结论为准。
 
 ## 自建插件
 

@@ -1,7 +1,7 @@
 export const meta = {
   id: 'dbku.source',
   name: '独播库',
-  version: '1.0.1',
+  version: '1.0.2',
   protocol: 1,
   kind: 'source',
   description: '独播库（dbku.tv）：macCMS myui 站，首页八个分区、八个频道（地区/年代/类型/语言/排序筛选）、搜索、详情与 HLS 直连。播放页 player_data 的 Base64 + URL 编码自行还原，取流无鉴权、无时效签名。',
@@ -24,9 +24,9 @@ const CATS = [
   { id: '3', label: '综艺', type: 'variety' },
   { id: '4', label: '动漫', type: 'anime' },
   { id: '13', label: '陆剧', type: 'series' },
-  { id: '14', label: '台泰剧', type: 'series' },
   { id: '15', label: '日韩剧', type: 'series' },
   { id: '21', label: '短剧', type: 'short' },
+  { id: '14', label: '台泰剧', type: 'series' },
 ];
 const CAT_TYPE = new Map(CATS.map(c => [c.id, c.type]));
 

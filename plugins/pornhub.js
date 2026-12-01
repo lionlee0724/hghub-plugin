@@ -1,7 +1,7 @@
 export const meta = {
   id: 'pornhub',
   name: 'Pornhub',
-  version: '1.0.2',
+  version: '1.0.3',
   protocol: 1,
   description: 'Pornhub：分类、搜索、详情与 HLS 播放。',
   author: 'community',
@@ -18,7 +18,7 @@ export const meta = {
 const SITE = 'https://cn.pornhub.com';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 const TABS = [
-  { id: 'sy', label: '首页' },
+  { id: 'sy', label: '最新精选' },
   { id: 'cm', label: '最新' },
   { id: 'mv', label: '最多观看' },
   { id: 'ht', label: '最热' },
@@ -116,7 +116,7 @@ export default function (hg) {
 
     home: {
       async getSections(params, ctx) {
-        const html = await fetchHtml(listUrl('sy', 1), ctx);
+        const html = await fetchHtml(origin() + '/', ctx);
         return { items: [{ id: 'home', title: '首页', layout: 'grid', items: parseCards(html) }], next: null };
       },
     },

@@ -8,7 +8,7 @@ const subtitleInfo = {
 };
 
 export const meta = {
-  id: "local.ppnix", name: "PPnix", version: "0.1.0", protocol: 1,
+  id: "local.ppnix", name: "PPnix", version: "0.1.1", protocol: 1,
   homepage: "https://www.ppnix.com/", linkDomains: ["www.ppnix.com"],
   requires: [{ type: "api", name: "html.parse" }],
 };
@@ -22,19 +22,25 @@ export default function (hg) {
 
   function type(path) { return path.startsWith("/tv/") ? "series" : "movie"; }
 
-  async function page(path, ctx) {
-    const doc = await document(path, ctx);
+  function cards(doc) {
     const items = [];
     const seen = new Set();
-    for (const a of doc.select("a.thumbnail")) {
+    const thumbs = doc.select("a.thumbnail");
+    for (const a of thumbs.length ? thumbs : doc.select("h2 a")) {
       const id = a.attr("href");
       const img = a.first("img");
-      const title = img?.attr("alt");
+      const title = img?.attr("alt") || a.text().trim();
       const cover = img?.attr("src");
       if (!mediaPath.test(id) || !title || seen.has(id)) continue;
       seen.add(id);
       items.push({ id, title, type: type(id), cover: cover ? new URL(cover, origin).href : undefined });
     }
+    return items;
+  }
+
+  async function page(path, ctx) {
+    const doc = await document(path, ctx);
+    const items = cards(doc);
     const next = doc.first(".pagination .next-page a")?.attr("href");
     return { items, next: /^\/(?:movie|tv|search)\//.test(next) ? next : null };
   }
@@ -64,9 +70,25 @@ export default function (hg) {
 
   return {
     home: {
+      listSection({ sectionId, cursor }, ctx) {
+        const target = cursor || (sectionId.startsWith('p:') ? sectionId.slice(2) : '');
+        if (!/^\/(?:movie|tv)\//.test(target)) throw new hg.PluginError('INVALID_ARGUMENT', '首页分区无效');
+        return page(target, ctx);
+      },
       async getSections(_, ctx) {
-        const { items } = await page("/", ctx);
-        return { items: [{ id: "featured", title: "Featured", layout: "grid", items: items.slice(0, 40) }] };
+        const doc = await document('/', ctx);
+        const items = [];
+        for (const block of doc.select('.lists')) {
+          const head = block.first('header');
+          const heading = head && head.first('h3');
+          if (!heading) continue;
+          const rows = cards(block);
+          if (!rows.length) continue;
+          const href = head.first('a[href]')?.attr('href');
+          const more = /^\/(?:movie|tv)\//.test(href || '');
+          items.push({ id: items.length === 0 ? 'featured' : more ? 'p:' + href : 's' + items.length, title: heading.text().trim(), layout: 'grid', items: rows, more });
+        }
+        return { items, next: null };
       },
     },
     catalog: {

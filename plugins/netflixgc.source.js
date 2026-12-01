@@ -1,7 +1,7 @@
 export const meta = {
   id: 'netflixgc.source',
   name: '奈飞工厂',
-  version: '1.0.1',
+  version: '1.0.2',
   protocol: 1,
   kind: 'source',
   description: '奈飞工厂（netflixgc.com）：首页与分类走站内 ds_api/vod 接口（POST 返回 JSON），搜索走 /vodsearch，播放页 player_aaaa 的 encrypt=2 用 base64+unescape 解开就是 m3u8。',
@@ -18,17 +18,9 @@ const HIDDEN_CATS = new Set(['57']);
 const CATS = [
   { id: '1', label: '电影' },
   { id: '2', label: '连续剧' },
+  { id: '24', label: '纪录片' },
   { id: '3', label: '漫剧' },
   { id: '23', label: '综艺' },
-  { id: '24', label: '纪录片' },
-];
-
-const HOME_SECTIONS = [
-  { title: '最新电影', type: '1', by: 'time', mediaType: 'movie' },
-  { title: '最热连续剧', type: '2', by: 'hits', mediaType: 'series' },
-  { title: '高分电影', type: '1', by: 'score', mediaType: 'movie' },
-  { title: '最新漫剧', type: '3', by: 'time', mediaType: 'anime' },
-  { title: '最新综艺', type: '23', by: 'time', mediaType: 'variety' },
 ];
 
 const DETAIL_RE = /^https?:\/\/(?:www\.)?netflixgc\.com\/voddetail\/(\d+)\.html/i;
@@ -199,21 +191,17 @@ export default hg => {
   return {
     home: {
       async getSections(params, ctx) {
+        const doc = await fetchDoc('/', ctx, 900);
         const sections = [];
-        for (const sec of HOME_SECTIONS) {
-          let data;
-          try {
-            data = await fetchJson('/index.php/ds_api/vod', ctx, `type=${sec.type}&page=1&limit=12&by=${sec.by}`, 900);
-          } catch (error) {
-            if (error && (error.code === 'CANCELLED' || error.code === 'RATE_LIMITED')) throw error;
-            continue;
-          }
-          // 接口会忽略 limit，自己截断到 12 条
-          const items = itemsOfJson(data.list, sec.mediaType).slice(0, 12);
-          if (!items.length) continue;
-          sections.push({ id: `s${sections.length}`, title: sec.title, layout: 'grid', items });
+        for (const heading of doc.select('div.title')) {
+          const titleEl = heading.first('.title-h');
+          const title = trim(titleEl && titleEl.text());
+          const root = heading.parent();
+          if (!title || !root) continue;
+          const items = itemsOfDoc(root);
+          if (items.length) sections.push({ id: 's' + sections.length, title, layout: 'row', items });
         }
-        if (!sections.length) throw new hg.PluginError('UPSTREAM_CHANGED', '首页没有取到内容');
+        if (!sections.length) throw new hg.PluginError('UPSTREAM_CHANGED', '首页没有可识别的视频分区');
         return { items: sections, next: null };
       },
     },

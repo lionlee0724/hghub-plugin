@@ -1,11 +1,12 @@
 export const meta = {
   id: '4kav',
   name: '4k-av',
-  version: '1.0.3',
+  version: '1.0.4',
   protocol: 1,
   description: '4kmp 影视源：首页、分类、搜索、详情与直链播放。',
   author: 'community',
   kind: 'source',
+  mature: true,
   linkDomains: ['4k-av.com', 'www.4k-av.com', '4kmp.com', 'www.4kmp.com'],
   defaultHeaders: {
     Referer: 'https://4k-av.com/',
@@ -20,8 +21,9 @@ const SITE = 'https://4k-av.com';
 const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Mobile/15E148 Safari/604.1';
 const TABS = [
   { id: 'home', label: '首页', path: '' },
-  { id: 'movie', label: '电影', path: '/movie', type: 'movie' },
   { id: 'tv', label: '电视剧', path: '/tv', type: 'series' },
+  { id: 'movie', label: '电影', path: '/movie', type: 'movie' },
+  { id: 'av', label: 'AV', path: '/av', type: 'movie' },
 ];
 
 export default function (hg) {
@@ -70,10 +72,10 @@ export default function (hg) {
     }
   }
 
-  function parseCards(html, typeHint) {
+  function parseCards(html, typeHint, selector) {
     const doc = hg.html.parse(html);
     const items = [];
-    const nodes = doc.select('#MainContent_newestlist .virow .NTMitem');
+    const nodes = doc.select(selector || '#MainContent_newestlist .virow .NTMitem');
     for (let i = 0; i < nodes.length; i++) {
       const el = nodes[i];
       const a = el.first('.title a');
@@ -88,7 +90,7 @@ export default function (hg) {
       const item = {
         id: mediaIdFromHref(href),
         title: title.trim(),
-        type: typeHint || 'movie',
+        type: typeHint || (/^\/tv\//.test(href) ? 'series' : 'movie'),
       };
       if (cover) item.cover = absUrl(cover);
       if (note) item.badge = note.slice(0, 8);
@@ -166,10 +168,16 @@ export default function (hg) {
 
     home: {
       async getSections(params, ctx) {
-        const latest = await listByTab(TABS[0], '1', ctx);
-        return { items: [
-            { id: 'latest', title: '最新', layout: 'grid', items: latest.items },
-          ], next: null };
+        const html = await fetchHtml(origin() + '/', ctx);
+        const sections = [];
+        const recommended = parseCards(html, null, '#recommlist .RTMitem');
+        if (recommended.length) sections.push({ id: 'recommended', title: '推荐视频', layout: 'row', items: recommended });
+        sections.push({ id: 'latest', title: '最新视频', layout: 'grid', items: parseCards(html), more: parseLastPage(html) > 1 });
+        return { items: sections, next: null };
+      },
+      async listSection(params, ctx) {
+        if (params.sectionId !== 'latest') fail('INVALID_ARGUMENT', '未知首页分区');
+        return listByTab(TABS[0], params.cursor, ctx);
       },
     },
 

@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hanime',
   name: 'Hanime1',
-  version: '1.0.4',
+  version: '1.0.5',
   protocol: 1,
   description: 'Hanime1：分类、搜索、详情与直链播放。',
   author: 'community',
@@ -133,8 +133,33 @@ export default function (hg) {
 
     home: {
       async getSections(params, ctx) {
-        const html = await fetchHtml(origin() + '/', ctx);
-        return { items: [{ id: 'latest', title: '最新', layout: 'grid', items: parseCards(html).slice(0, 40) }], next: null };
+        const doc = hg.html.parse(await fetchHtml(origin() + '/', ctx));
+        const titles = doc.select('a.horizontal-row-title');
+        const wrappers = doc.select('div.home-rows-videos-wrapper');
+        const sections = [];
+        for (let i = 0; i < Math.min(titles.length, wrappers.length); i++) {
+          const title = titles[i].text().replace(/查看更多|arrow_forward_ios/g, '').trim();
+          const items = parseCards(wrappers[i].html());
+          if (!title || !items.length) continue;
+          const url = absUrl(titles[i].attr('href'));
+          const u = new URL(url);
+          const more = u.origin === origin() && u.pathname === '/search';
+          sections.push({ id: more ? 'path:' + u.pathname + u.search : 'row:' + i, title, layout: 'grid', items, more });
+        }
+        if (!sections.length) fail('UPSTREAM_CHANGED', '首页分区结构已变化');
+        return { items: sections, next: null };
+      },
+      async listSection(params, ctx) {
+        const raw = String(params.sectionId || '');
+        if (!raw.startsWith('path:/search?')) fail('INVALID_ARGUMENT', '未知首页分区');
+        const page = pageOf(params.cursor);
+        const url = new URL(absUrl(raw.slice(5)));
+        url.searchParams.set('page', String(page));
+        const html = await fetchHtml(url.href, ctx);
+        const items = parseCards(html);
+        const doc = hg.html.parse(html);
+        const next = doc.select('a[href]').some(a => { try { return new URL(absUrl(a.attr('href'))).searchParams.get('page') === String(page + 1); } catch (_) { return false; } });
+        return { items, next: items.length && next ? String(page + 1) : null };
       },
     },
 

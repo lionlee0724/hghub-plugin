@@ -1,7 +1,7 @@
 export const meta = {
   id: 'auete.source',
   name: 'Auete影视',
-  version: '1.0.0',
+  version: '1.0.1',
   protocol: 1,
   kind: 'source',
   description: 'Auete影视网（aeete.com）：首页五组热映/最新分区、五个频道与子频道分页、详情多线路；播放页把 m3u8 以 base64 内联，插件内解码。站内搜索需图形验证码，未提供搜索。',
@@ -14,20 +14,17 @@ const SITE = 'https://www.aeete.com';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const CATS = [
-  { id: 'Movie', label: '电影', type: 'movie' },
-  { id: 'Tv', label: '电视剧', type: 'series' },
-  { id: 'Tv/neidi', label: '国产剧', type: 'series' },
-  { id: 'Tv/hanju', label: '韩剧', type: 'series' },
-  { id: 'Tv/riju', label: '日剧', type: 'series' },
-  { id: 'Tv/oumei', label: '欧美剧', type: 'series' },
-  { id: 'Dm', label: '动漫', type: 'anime' },
-  { id: 'Zy', label: '综艺', type: 'variety' },
-  { id: 'qita', label: '其他', type: 'other' },
+  {"id":"Movie","label":"电影","type":"movie","children":[{"id":"Movie/xjp","label":"喜剧片","type":"movie"},{"id":"Movie/dzp","label":"动作片","type":"movie"},{"id":"Movie/aqp","label":"爱情片","type":"movie"},{"id":"Movie/khp","label":"科幻片","type":"movie"},{"id":"Movie/kbp","label":"恐怖片","type":"movie"},{"id":"Movie/jsp","label":"惊悚片","type":"movie"},{"id":"Movie/zzp","label":"战争片","type":"movie"},{"id":"Movie/jqp","label":"剧情片","type":"movie"}]},
+  {"id":"Tv","label":"电视剧","type":"series","children":[{"id":"Tv/oumei","label":"美剧","type":"series"},{"id":"Tv/hanju","label":"韩剧","type":"series"},{"id":"Tv/riju","label":"日剧","type":"series"},{"id":"Tv/yataiju","label":"泰剧","type":"series"},{"id":"Tv/wangju","label":"网剧","type":"series"},{"id":"Tv/taiju","label":"台剧","type":"series"},{"id":"Tv/neidi","label":"国产","type":"series"},{"id":"Tv/tvbgj","label":"港剧","type":"series"},{"id":"Tv/yingju","label":"英剧","type":"series"},{"id":"Tv/waiju","label":"外剧","type":"series"},{"id":"Tv/weiduanju","label":"微短剧","type":"series"}]},
+  {"id":"Zy","label":"综艺","type":"variety","children":[{"id":"Zy/guozong","label":"国综","type":"variety"},{"id":"Zy/hanzong","label":"韩综","type":"variety"},{"id":"Zy/meizong","label":"美综","type":"variety"}]},
+  {"id":"Dm","label":"动漫","type":"anime","children":[{"id":"Dm/donghua","label":"动画","type":"anime"},{"id":"Dm/riman","label":"日漫","type":"anime"},{"id":"Dm/guoman","label":"国漫","type":"anime"},{"id":"Dm/meiman","label":"美漫","type":"anime"}]},
+  {"id":"qita","label":"其他","type":"other","children":[{"id":"qita/Jlp","label":"记录片","type":"other"},{"id":"qita/Jdp","label":"经典片","type":"other"},{"id":"qita/Jdj","label":"经典剧","type":"other"},{"id":"qita/wlp","label":"网大电影","type":"other"},{"id":"qita/laodianying","label":"国产老电影","type":"other"}]},
+  {"id":"aigcyingshi","label":"AI影视","type":"other","children":[{"id":"aigcyingshi/aimanju","label":"AI漫剧","type":"other"},{"id":"aigcyingshi/aigcju","label":"AIGC剧","type":"other"},{"id":"aigcyingshi/aigcdianying","label":"AIGC电影","type":"other"}]},
 ];
 
 // 详情 /Tv/neidi/wenchengchuanqi/、/Movie/aqp/slug/，播放 …/play-0-1.html
 // mediaId 就存这条目录路径（去掉首尾斜杠），层级多少都能还原
-const PATH_RE = /^\/((?:Movie|Tv|Dm|Zy|qita)(?:\/[a-z0-9_\-]+)+)\//i;
+const PATH_RE = /^\/((?:Movie|Tv|Dm|Zy|qita|aigcyingshi)(?:\/[a-z0-9_\-]+)+)\//i;
 const HREF_EPISODE_RE = /\/play-(\d+)-(\d+)\.html/;
 
 const norm = s => (typeof s === 'string' ? s : '');
@@ -45,7 +42,7 @@ function mediaIdOf(href) {
 
 function pathOf(mediaId) {
   const id = norm(mediaId).replace(/^\/+|\/+$/g, '');
-  if (!/^(Movie|Tv|Dm|Zy|qita)(\/[a-z0-9_\-]+)+$/i.test(id)) return null;
+  if (!/^(Movie|Tv|Dm|Zy|qita|aigcyingshi)(\/[a-z0-9_\-]+)+$/i.test(id)) return null;
   return `/${id}/`;
 }
 
@@ -185,21 +182,36 @@ export default hg => {
           const items = cardsOf(list);
           if (!items.length) continue;
           seen.add(title);
-          sections.push({ id: `s${sections.length}`, title, layout: 'grid', items });
+          const link = head && head.first('a[href]');
+          const href = norm(link && link.attr('href'));
+          const target = /^\/(?:Movie|Tv|Dm|Zy|qita|aigcyingshi)(?:\/[^/]+)?\/index\.html$/.test(href) || href === '/dayhot.php' ? href : '';
+          sections.push({ id: target ? `path:${target}` : `s${sections.length}`, title, layout: 'grid', items, ...(target ? { more: true } : {}) });
         }
         if (!sections.length) throw new hg.PluginError('UPSTREAM_CHANGED', '首页结构已变化');
         return { items: sections, next: null };
+      },
+      async listSection(params, ctx) {
+        const path = norm(params.sectionId).replace(/^path:/, '');
+        if (path === '/dayhot.php') return { items: cardsOf(await fetchDoc(path, ctx, 300)), next: null };
+        const m = path.match(/^\/(.+)\/index\.html$/);
+        const cat = m && CATS.concat(...CATS.map(c => c.children || [])).find(c => c.id === m[1]);
+        if (!cat) throw new hg.PluginError('INVALID_ARGUMENT', '未知首页分区');
+        const page = pageNo(params.cursor);
+        const base = `/${cat.id}/index`;
+        const doc = await fetchDoc(page === 1 ? `${base}.html` : `${base}${page}.html`, ctx, 300);
+        const items = cardsOf(doc);
+        return { items, next: items.length && doc.select(`a[href="${base}${page + 1}.html"]`).length ? String(page + 1) : null };
       },
     },
 
     catalog: {
       async getCategories() {
-        return CATS.map(c => ({ id: c.id, label: c.label }));
+        return CATS.map(c => ({ id: c.id, label: c.label, ...(c.children ? { children: c.children.map(k => ({ id: k.id, label: k.label })) } : {}) }));
       },
 
       async list(params, ctx) {
         const id = trim(params.categoryId);
-        const cat = CATS.find(c => c.id === id);
+        const cat = CATS.concat(...CATS.map(c => c.children || [])).find(c => c.id === id);
         if (!cat) throw new hg.PluginError('INVALID_ARGUMENT', '分类 ID 不合法');
         const page = pageNo(params.cursor);
         const base = `/${cat.id}/index`;

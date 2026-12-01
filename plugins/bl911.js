@@ -1,7 +1,7 @@
 export const meta = {
   id: 'bl911',
   name: '911爆料网',
-  version: '1.0.1',
+  version: '1.0.2',
   protocol: 1,
   description: '911爆料网（吃瓜爆料、网红黑料）：图文文章列表与详情，以及帖子内嵌视频（DPlayer HLS）的分类、搜索、播放。封面按站点前端的 AES-CBC 图片协议解密。站点常换 CloudFront 地址，可在线路中切换或刷新。',
   author: 'community',
@@ -387,16 +387,6 @@ export default function (hg) {
         const hot = latest.items.filter(function (x) { return x.hot; }).map(toMedia);
         if (hot.length) sections.push({ id: 'hot', title: '热搜', layout: 'banner', imageAspect: 'landscape', items: hot.slice(0, 8) });
         sections.push({ id: 'latest', title: '最新爆料', layout: 'grid', imageAspect: 'landscape', items: latest.items.map(toMedia), more: !!latest.next });
-        const picks = ['jrgb', 'whbl', 'mrds'];
-        for (let i = 0; i < picks.length; i++) {
-          try {
-            const r = await listCards('/category/' + picks[i], '1', ctx);
-            if (r.items.length) {
-              const cat = FALLBACK_CATS.find(function (c) { return c[0] === picks[i]; });
-              sections.push({ id: 'cat:' + picks[i], title: cat ? cat[1] : picks[i], layout: 'row', imageAspect: 'landscape', items: r.items.map(toMedia), more: true });
-            }
-          } catch (_) {}
-        }
         return { items: sections, next: null };
       },
       async listSection(params, ctx) {

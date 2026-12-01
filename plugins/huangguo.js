@@ -1,7 +1,7 @@
 export const meta = {
   id: 'huangguo',
   name: '黄果短剧',
-  version: '1.1.3',
+  version: '1.1.4',
   protocol: 1,
   description: '黄果短剧：首页与分类按网站的黄果原创、精选推荐、最近上新、热播短剧、专题推荐排列；支持原创子分类与专题作品、搜索、详情和 HLS 播放，保留 AES 封面与分集缩略图。',
   author: 'community',
@@ -16,6 +16,10 @@ export const meta = {
 };
 
 const SITE = 'https://huangguoai.com';
+const PUBLISHER = 'https://huangguoai.ai';
+// 2026-12-01 从官方发布页重新取得并核验的内容线路；发布页不可达时仍能启动。
+// 仅作引导，失效后重新发现；使用前须通过五分区页面和作品 API 双重校验。
+const BOOTSTRAP_ROUTES = ['https://2837a.qxeylvrkf.cc', 'https://19b9.qdzsjtzsb.cc'];
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
 // 站点 /static/web/js/plugins/crypto-image-protocol.js 下发的图床协议：
@@ -49,15 +53,27 @@ const HOME_SECTIONS = [
 
 export default function (hg) {
   let imageCrypto = null;
+  // 只缓存完成后的值；每次调用独立使用自己的 ctx.signal，绝不共享在途 Promise。
+  let routeCache = null;
+  let discovered = null;
+  let knownOfficial = [];
+  let officialRoutesRestored = false;
 
-  function origin() {
+  function selectedOrigin() {
     const cur = hg.endpoint && hg.endpoint.current;
-    if (cur && typeof cur.url === 'string' && cur.url) return cur.url.replace(/\/$/, '');
-    return SITE;
+    if (!cur || !cur.url) return BOOTSTRAP_ROUTES[0];
+    const o = cleanOrigin(cur.url);
+    if (!o) fail('INVALID_ARGUMENT', '站点线路必须是 HTTPS origin');
+    return o;
   }
 
-  function headers() {
-    const o = origin();
+  function origin() {
+    const selected = selectedOrigin();
+    return routeCache && routeCache.selected === selected ? routeCache.url : selected;
+  }
+
+  function headers(base) {
+    const o = base || origin();
     return {
       Accept: 'application/json, text/plain, */*',
       'User-Agent': UA,
@@ -107,30 +123,187 @@ export default function (hg) {
 
   // ---- 网络 ----------------------------------------------------------------
 
-  async function api(path, opts) {
+  function cleanOrigin(value) {
+    try {
+      const u = new URL(String(value || ''));
+      if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash || u.pathname !== '/') return '';
+      return u.origin;
+    } catch (err) { return ''; }
+  }
+
+  function checkCancelled(ctx) {
+    if (ctx && ctx.signal && ctx.signal.aborted) fail('CANCELLED', '请求已取消');
+  }
+
+  function recoverable(err, ctx) {
+    checkCancelled(ctx);
+    return err && ['NETWORK', 'TIMEOUT', 'UPSTREAM_ERROR', 'UPSTREAM_CHANGED'].indexOf(err.code) >= 0;
+  }
+
+  function mergeOfficialRoutes(urls) {
+    const merged = [];
+    for (const value of urls.concat(knownOfficial)) {
+      const url = cleanOrigin(value);
+      if (url && url !== PUBLISHER && merged.indexOf(url) < 0) merged.push(url);
+      if (merged.length >= 24) break;
+    }
+    knownOfficial = merged;
+  }
+
+  async function restoreOfficialRoutes(ctx) {
+    checkCancelled(ctx);
+    if (officialRoutesRestored) return;
+    let saved;
+    try { saved = await hg.storage.get('official-routes:v1'); }
+    catch (err) { checkCancelled(ctx); return; }
+    checkCancelled(ctx);
+    if (saved && saved.version === 1 && Array.isArray(saved.urls)) mergeOfficialRoutes(saved.urls.slice(0, 24));
+    officialRoutesRestored = true;
+  }
+
+  function officialOrigin(url) {
+    return url === SITE || url === 'https://www.huangguoai.com' || BOOTSTRAP_ROUTES.indexOf(url) >= 0 || knownOfficial.indexOf(url) >= 0 ||
+      !!(discovered && discovered.urls.indexOf(url) >= 0);
+  }
+
+  async function requestAt(base, path, opts, ctx) {
+    checkCancelled(ctx);
     const o = opts || {};
     const req = {
-      url: origin() + path,
+      url: base + path,
       method: o.method || 'GET',
-      headers: headers(),
-      responseType: 'json',
-      timeoutMs: o.timeoutMs || 12000,
-      retry: o.method === 'POST' ? 0 : 1,
-      signal: o.ctx && o.ctx.signal,
+      headers: Object.assign({}, headers(base), o.responseType === 'text' ? { Accept: 'text/html' } : {}),
+      responseType: o.responseType || 'json',
+      credentials: 'omit',
+      timeoutMs: o.timeoutMs || 8000,
+      retry: 0,
+      signal: ctx && ctx.signal,
     };
     if (o.query) req.query = o.query;
     if (o.body !== undefined) req.body = { json: o.body };
-
     const res = await hg.http.fetch(req);
+    checkCancelled(ctx);
+    if (res.status === 429 || res.status === 503) fail('RATE_LIMITED', '站点繁忙，请稍后重试');
+    if (res.status === 404) fail('NOT_FOUND', '内容不存在');
+    if (!res.ok) fail('UPSTREAM_ERROR', '站点暂时不可用（HTTP ' + res.status + '）');
+    // 不把跳到发布页或其他站点的 HTTP 200 当成同一内容站。
+    if (!res.url || new URL(res.url).origin !== base) fail('UPSTREAM_CHANGED', '站点线路发生跨站跳转');
+    if (req.responseType === 'json') {
+      if (!res.data || typeof res.data !== 'object' || typeof res.data.status !== 'number') {
+        fail('UPSTREAM_CHANGED', '站点返回结构已变化');
+      }
+      return res.data;
+    }
+    const doc = hg.html.parse(res.data);
+    if (!doc.first('.hg-card-grid') && !doc.first('section.hg-section')) fail('UPSTREAM_CHANGED', '不是黄果内容页面');
+    return doc;
+  }
+
+  async function discoverRoutes(ctx, refresh) {
+    checkCancelled(ctx);
+    await restoreOfficialRoutes(ctx);
+    if (!refresh && discovered && discovered.until > Date.now()) return discovered.urls.slice();
+    try {
+      const res = await hg.http.fetch({
+        url: PUBLISHER + '/', headers: { 'User-Agent': UA, Accept: 'text/html' },
+        responseType: 'text', credentials: 'omit', timeoutMs: 2500, retry: 0, signal: ctx && ctx.signal,
+      });
+      checkCancelled(ctx);
+      if (!res.ok || !res.url || new URL(res.url).origin !== PUBLISHER) fail('UPSTREAM_CHANGED', '官方发布页不可用');
+      const doc = hg.html.parse(res.data);
+      if (doc.first('.hg-drama-card') || !/黄果/.test(nodeText(doc, 'title'))) fail('UPSTREAM_CHANGED', '官方发布页结构已变化');
+      const nodes = doc.select('[data-go-home-route][data-url]');
+      const urls = [];
+      for (let i = 0; i < nodes.length && urls.length < 6; i++) {
+        const url = cleanOrigin(nodes[i].attr('data-url'));
+        if (url && url !== PUBLISHER && urls.indexOf(url) < 0) urls.push(url);
+      }
+      if (!urls.length) fail('UPSTREAM_CHANGED', '官方发布页没有内容线路');
+      discovered = { urls: urls, until: Date.now() + 30 * 60 * 1000 };
+      // 只持久保存官方发布页确认过的 origin，线路切换重建上下文后仍可回退。
+      mergeOfficialRoutes(urls);
+      try { await hg.storage.set('official-routes:v1', { version: 1, urls: knownOfficial.slice() }); }
+      catch (err) { checkCancelled(ctx); }
+      checkCancelled(ctx);
+      return urls.slice();
+    } catch (err) {
+      if (!recoverable(err, ctx) && (!err || err.code !== 'NOT_FOUND')) throw err;
+      return discovered ? discovered.urls.slice() : [];
+    }
+  }
+
+  async function verifyRoute(base, ctx) {
+    const doc = await requestAt(base, '/', { responseType: 'text', timeoutMs: 2500 }, ctx);
+    const titles = doc.select('section.hg-section h2').map(function (node) { return node.text().trim(); });
+    if (!doc.first('.hg-drama-card') || HOME_SECTIONS.some(function (s) { return titles.indexOf(s.label) < 0; })) {
+      fail('UPSTREAM_CHANGED', '线路缺少黄果五分区内容');
+    }
+    const body = await requestAt(base, '/api/home/latest', { query: { page: 1, size: 1 }, timeoutMs: 2500 }, ctx);
+    const rows = body.data && body.data.items;
+    if (body.status !== 1 || !Array.isArray(rows) || !rows.length || !rows.every(function (row) {
+      return row && /^\d+$/.test(String(row.id)) && typeof row.title === 'string' && row.title.trim();
+    })) fail('UPSTREAM_CHANGED', '线路作品 API 校验失败');
+    // 公共列表的 cover 可能是 /upload 路径，图床 origin 以通过校验的页面配置为准。
+    const scripts = doc.select('script');
+    for (let i = 0; i < scripts.length; i++) {
+      const match = scripts[i].text().match(/window\.__cloudfrontCompat\s*=\s*\{[^<]*?"imageOrigin"\s*:\s*"(https:\/\/[^"\s]+)"/);
+      const imageBase = match && cleanOrigin(match[1]);
+      if (imageBase && imageHost(new URL(imageBase).hostname)) return imageBase;
+    }
+    return '';
+  }
+
+  async function routeOrigin(ctx, skip) {
+    checkCancelled(ctx);
+    await restoreOfficialRoutes(ctx);
+    const selected = selectedOrigin();
+    if (!skip && routeCache && routeCache.selected === selected && routeCache.until > Date.now()) return routeCache.url;
+    // 用户自定义的非官方 endpoint 只使用其自身，不暗中改用另一个站点。
+    if (!officialOrigin(selected)) {
+      if (skip) fail('NETWORK', '自定义站点线路不可用');
+      const imageBase = await verifyRoute(selected, ctx);
+      routeCache = { selected: selected, url: selected, imageBase: imageBase, until: Date.now() + 5 * 60 * 1000 };
+      return selected;
+    }
+    const tried = {};
+    if (skip) tried[skip] = true;
+    let candidates = [selected].concat(discovered ? discovered.urls : [], knownOfficial, BOOTSTRAP_ROUTES, [SITE]);
+    let lastError;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < candidates.length; i++) {
+        const base = candidates[i];
+        if (tried[base]) continue;
+        tried[base] = true;
+        try {
+          const imageBase = await verifyRoute(base, ctx);
+          checkCancelled(ctx);
+          routeCache = { selected: selected, url: base, imageBase: imageBase, until: Date.now() + 5 * 60 * 1000 };
+          return base;
+        } catch (err) {
+          if (!recoverable(err, ctx) && (!err || err.code !== 'NOT_FOUND')) throw err;
+          lastError = err;
+        }
+      }
+      if (pass === 0) candidates = await discoverRoutes(ctx, true);
+    }
+    throw lastError || new hg.PluginError('NETWORK', '没有通过校验的黄果官方内容线路');
+  }
+
+  async function routed(path, opts, ctx) {
+    const base = await routeOrigin(ctx);
+    try { return await requestAt(base, path, opts, ctx); }
+    catch (err) {
+      if (!recoverable(err, ctx) || !officialOrigin(selectedOrigin())) throw err;
+      if (routeCache && routeCache.url === base) routeCache = null;
+      const fallback = await routeOrigin(ctx, base);
+      return requestAt(fallback, path, opts, ctx);
+    }
+  }
+
+  async function api(path, opts) {
+    const o = opts || {};
+    const body = await routed(path, o, o.ctx);
     const label = o.label || '站点';
-    if (!res.ok) {
-      if (res.status === 404) fail('NOT_FOUND', '内容不存在');
-      fail('UPSTREAM_ERROR', label + '暂时不可用（HTTP ' + res.status + '）');
-    }
-    const body = res.data;
-    if (!body || typeof body !== 'object' || typeof body.status !== 'number') {
-      fail('UPSTREAM_CHANGED', label + '返回结构已变化');
-    }
     if (body.status !== 1) {
       const msg = typeof body.msg === 'string' ? body.msg : '';
       if (msg.indexOf('不存在') >= 0) fail('NOT_FOUND', msg || '内容不存在');
@@ -164,13 +337,16 @@ export default function (hg) {
     if (typeof url !== 'string' || !url) return undefined;
     let host = '';
     try {
-      host = new URL(url).hostname;
+      const imageBase = url.indexOf('/upload') === 0 && routeCache && routeCache.imageBase;
+      const parsed = new URL(url, imageBase || origin());
+      url = parsed.href;
+      host = parsed.hostname;
     } catch (err) {
       return url;
     }
-    if (!imageHost(host)) return url;
+    if (!imageHost(host)) return { url: url, headers: headers() };
     const c = imageCryptoParams();
-    return { url, transform: { type: 'aes-cbc', key: c.key, iv: c.iv, padding: 'pkcs7' } };
+    return { url, headers: headers(), transform: { type: 'aes-cbc', key: c.key, iv: c.iv, padding: 'pkcs7' } };
   }
 
   // ---- 数据映射 ------------------------------------------------------------
@@ -336,17 +512,7 @@ export default function (hg) {
 
   // 首页以网页实际区块为准：旧 categories/video 和 /api/home 与当前页面不一致。
   async function documentAt(route, ctx) {
-    const res = await hg.http.fetch({
-      url: origin() + route,
-      headers: Object.assign({}, headers(), { Accept: 'text/html' }),
-      responseType: 'text',
-      credentials: 'omit',
-      timeoutMs: 12000,
-      retry: 1,
-      signal: ctx && ctx.signal,
-    });
-    if (!res.ok) fail('UPSTREAM_ERROR', '页面暂时不可用（HTTP ' + res.status + '）');
-    return hg.html.parse(res.data);
+    return routed(route, { responseType: 'text' }, ctx);
   }
 
   function nodeText(root, selector) {
@@ -514,8 +680,16 @@ export default function (hg) {
 
   return {
     endpoints: {
-      list() {
-        return [{ id: 'main', label: '主站', url: SITE }];
+      async list(params, ctx) {
+        const urls = await discoverRoutes(ctx, !!(params && params.refresh));
+        const routes = urls.concat(BOOTSTRAP_ROUTES, [SITE]).filter(function (url, i, all) { return all.indexOf(url) === i; });
+        const selected = hg.endpoint && hg.endpoint.current;
+        const custom = selected && cleanOrigin(selected.url);
+        if (custom && routes.indexOf(custom) < 0) routes.push(custom);
+        return routes.map(function (url) {
+          return { id: url === SITE ? 'main' : 'route:' + new URL(url).hostname,
+            label: url === SITE ? '原主站（不可用时自动回退）' : '内容线路 · ' + new URL(url).hostname, url: url };
+        });
       },
     },
 

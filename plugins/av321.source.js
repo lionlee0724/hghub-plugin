@@ -1,7 +1,7 @@
 export const meta = {
   id: 'av321.source',
   name: '321AV',
-  version: '1.0.0',
+  version: '1.0.1',
   protocol: 1,
   kind: 'source',
   description: '321AV 站点数据源：首页分区、分类、搜索、详情与 HLS 直连。',
@@ -80,6 +80,14 @@ export default hg => {
     return hg.html.parse(res.data);
   }
 
+  function morePath(node) {
+    for (const link of node.select('a[href]')) {
+      const href = norm(link.attr('href')).replace(/^https:\/\/321av\.art/, '');
+      if (/^\/(?:vodtype|label\/rank)\/[a-z0-9/-]+\.html$/.test(href) && href.indexOf('..') < 0) return href;
+    }
+    return '';
+  }
+
   function scriptText(doc, needle) {
     for (const node of doc.select('script')) {
       const text = node.html();
@@ -150,11 +158,36 @@ export default hg => {
           if (!container) continue;
           const items = cardsOf(container);
           if (!items.length) continue;
-          sections.push({ id: `s${sections.length}`, title, layout: 'grid', items });
+          sections.push({ id: `s${sections.length}`, title, layout: 'grid', items, more: !!morePath(container) });
           if (sections.length >= 6) break;
         }
         if (!sections.length) throw new hg.PluginError('UPSTREAM_CHANGED', '首页结构已变化');
         return { items: sections, next: null };
+      },
+      async listSection(params, ctx) {
+        if (!/^s[0-5]$/.test(norm(params.sectionId))) throw new hg.PluginError('INVALID_ARGUMENT', '分区 ID 不合法');
+        let path = norm(params.cursor);
+        if (!path) {
+          const home = await page('/enter', ctx, 900);
+          let index = 0;
+          for (const heading of home.select('h2')) {
+            const title = heading.text();
+            if (!title || title.length > 12) continue;
+            const container = sectionOf(heading);
+            if (!container || !cardsOf(container).length) continue;
+            if ('s' + index++ === params.sectionId) { path = morePath(container); break; }
+          }
+        }
+        if (!/^\/(?:vodtype|label\/rank)\/[a-z0-9/-]+\.html$/.test(path) || path.indexOf('..') >= 0) throw new hg.PluginError('INVALID_ARGUMENT', '分区列表地址无效');
+        const doc = await page(path, ctx, 300);
+        const items = cardsOf(doc);
+        let next = null;
+        for (const link of doc.select('a[href]')) {
+          if (link.attr('rel') !== 'next' && !/下一页|下页|下一頁|^›$|^»$/.test(link.text())) continue;
+          const href = norm(link.attr('href')).replace(/^https:\/\/321av\.art/, '');
+          if (/^\/(?:vodtype|label\/rank)\/[a-z0-9/-]+\.html$/.test(href) && href !== path && href.indexOf('..') < 0) { next = href; break; }
+        }
+        return { items, next: items.length ? next : null };
       },
     },
 

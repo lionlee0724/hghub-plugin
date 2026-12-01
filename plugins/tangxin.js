@@ -1,7 +1,7 @@
 export const meta = {
   id: 'tangxin',
   name: '糖心Vlog',
-  version: '1.0.1',
+  version: '1.0.2',
   protocol: 1,
   description: '糖心Vlog（tangxinvlog.pro）：全部作品 / 博主 / 题材标签分类，站内搜索（基于站点 search-index.json），HLS(AES-128) 播放。',
   author: 'community',
@@ -115,9 +115,8 @@ export default function (hg) {
         const label = clean(a.text()).replace(/\s*\d+$/, '') || name;
         kids.push({ id: 't:' + name, label });
       });
-      // 站点有 184 个标签、91 个博主，宿主 children 上限 100：超出会被丢弃并报 warn。
-      // 标签页本身按条目数降序（丝袜 382 → 长尾个位数），取前 100 即保留热门，丢的都是冷标签。
-      if (kids.length) tree.push({ id: 'tags', label: '题材标签', children: kids.slice(0, 100) });
+      // 两层分类每组最多 100 项；分组完整保留站点标签顺序。
+      for (let i = 0; i < kids.length; i += 100) tree.push({ id: i ? 'tags:' + i : 'tags', label: i ? '题材标签（' + (i + 1) + '–' + Math.min(i + 100, kids.length) + '）' : '题材标签', children: kids.slice(i, i + 100) });
     } catch (e) { /* 忽略 */ }
     catCache = tree;
     return tree;
@@ -152,6 +151,7 @@ export default function (hg) {
     catalog: {
       async getCategories(params, ctx) { return loadCategories(ctx); },
       async list(params, ctx) {
+        if (/^(?:artists|tags(?::\d+)?)$/.test(String(params && params.categoryId || ''))) return { items: [], next: null };
         const cur = params && params.cursor;
         if (cur) {
           if (cur.charAt(0) !== '/') fail('INVALID_ARGUMENT', '游标无效');

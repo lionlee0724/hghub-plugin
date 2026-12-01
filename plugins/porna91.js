@@ -1,7 +1,7 @@
 export const meta = {
   id: 'porna91',
   name: '91Porna',
-  version: '1.0.4',
+  version: '1.0.5',
   protocol: 1,
   description: '91Porna（91porna.com）：12 个榜单分类、搜索、详情与 HLS 播放（播放接口 + CDN 鉴权头）。',
   author: 'community',
@@ -20,7 +20,7 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 
 // 12 个分类 2026-11 实测均可用；month_hot 实际是「上月最热」，Swift 里写的「每月最热」报错是因为旧解析器不认新版卡片，已按新结构修好
 const CATEGORIES = [
-  ['play', '正在播放'], ['now_hot', '当前最热'], ['new_update', '最近更新'], ['original', '原创'],
+  ['play', '正在播放'], ['now_hot', '当前最热'], ['new_update', '最近更新'], ['original', '91原创'],
   ['now_month_hot', '本月最热'], ['ten_minutes', '10分钟以上'], ['twenty_minutes', '20分钟以上'],
   ['now_month_collect', '本月收藏'], ['hd', '高清'], ['month_hot', '上月最热'],
   ['now_month_comment', '本月讨论'], ['max_collect', '收藏最多'],
@@ -127,18 +127,28 @@ export default function (hg) {
   return {
     home: {
       async getSections(params, ctx) {
-        const html = await fetchHtml(SITE + '/', ctx);
-        const items = parseCards(html);
-        const sections = [];
-        if (items.length) sections.push({ id: 'index', title: '首页推荐', layout: 'grid', items });
-        try {
-          const hot = await listUrl(SITE + '/comic/index/video?category=now_hot', 1, ctx);
-          const have = {}; items.forEach(function (x) { have[x.id] = 1; });
-          const rest = hot.items.filter(function (x) { return !have[x.id]; });
-          if (rest.length) sections.push({ id: 'hot', title: '当前最热', layout: 'grid', items: rest });
-        } catch (e) { /* 次要分区失败不影响首页 */ }
-        if (!sections.length) fail('UPSTREAM_CHANGED', '首页没有返回可识别的视频列表');
+        const doc = hg.html.parse(await fetchHtml(SITE + '/', ctx)), sections = [];
+        const headings = doc.select('h2');
+        for (let i = 0; i < headings.length; i++) {
+          let root = headings[i].parent();
+          while (root && !root.select('div.video-item').length) root = root.parent();
+          if (!root || root.select('h2').length !== 1) continue;
+          const items = parseCards(root.outerHtml());
+          if (!items.length) continue;
+          const link = headings[i].parent().select('a[href]').find(a => /^\/comic\/(?:index\/video|av\/relvideo)\?/.test(String(a.attr('href'))));
+          sections.push({ id: 'block:' + i, title: clean(headings[i].text()), layout: 'row', items, more: !!link });
+        }
+        if (!sections.length) fail('UPSTREAM_CHANGED', '首页没有可识别的视频分区');
         return { items: sections, next: null };
+      },
+      async listSection(params, ctx) {
+        const doc = hg.html.parse(await fetchHtml(SITE + '/', ctx));
+        const match = String(params.sectionId || '').match(/^block:(\d+)$/);
+        const heading = match && doc.select('h2')[Number(match[1])];
+        const link = heading && heading.parent().select('a[href]').find(a => /^\/comic\/(?:index\/video|av\/relvideo)\?/.test(String(a.attr('href'))));
+        if (!link) fail('INVALID_ARGUMENT', '分区没有更多入口');
+        const page = pageOf(params.cursor), href = String(link.attr('href'));
+        return listUrl(SITE + href + (page > 1 ? '&page=' + page : ''), page, ctx);
       },
     },
 

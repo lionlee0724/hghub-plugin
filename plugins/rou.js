@@ -1,7 +1,7 @@
 export const meta = {
   id: 'rou',
   name: 'Rou Video',
-  version: '1.0.2',
+  version: '1.0.3',
   protocol: 1,
   description: 'Rou Video（肉視頻 rou.video）：分类（主分类/题材）、排序、搜索、首页与详情播放。播放清单与 TS 分片被包在 PNG 自定义块 roUd 里，由插件 transformResource 解包（bit0=1 时 zlib 解压，纯 JS inflate；实测分片均为未压缩直接截取）。',
   author: 'community',
@@ -301,60 +301,61 @@ export default function (hg) {
         for (let i = 0; i < secs.length; i++) {
           const h = secs[i].first('h2');
           const title = h ? clean(h.text()) : '';
-          const items = parseCards(secs[i], seen);
+          const items = parseCards(secs[i], {});
           if (!title || items.length < 2) continue;
-          out.push({ id: 's' + i, title: title, layout: 'row', imageAspect: 'landscape', items: items });
+          const link = secs[i].select('a[href]').find(a => /^\/(?:t\/|list(?:\?|$))/.test(String(a.attr('href'))));
+          out.push({ id: 's' + i, title: title, layout: 'row', imageAspect: 'landscape', items: items, more: !!link });
         }
         if (!out.length) fail('UPSTREAM_CHANGED', '首页没有可识别的视频列表');
         return { items: out, next: null };
+      },
+      async listSection(params, ctx) {
+        const match = String(params.sectionId || '').match(/^s(\d+)$/);
+        const doc = hg.html.parse(await fetchHtml('/home', ctx));
+        const section = match && doc.select('section')[Number(match[1])];
+        const link = section && section.select('a[href]').find(a => /^\/(?:t\/|list(?:\?|$))/.test(String(a.attr('href'))));
+        if (!link) fail('INVALID_ARGUMENT', '分区没有更多入口');
+        return listPath(String(link.attr('href')), params, ctx);
       },
     },
 
     catalog: {
       async getCategories(params, ctx) {
-        const cached = await hg.storage.get('cats');
+        const cached = await hg.storage.get('cats-v2');
         if (cached) return cached;
-        const tree = [];
-        try {
-          const html = await fetchHtml('/cat', ctx);
-          const doc = hg.html.parse(html);
-          const secs = doc.select('section');
-          const want = { '主分類': 1, '題材 / 屬性': 1 };
-          for (let i = 0; i < secs.length; i++) {
-            const h = secs[i].first('h2');
-            const title = h ? clean(h.text()) : '';
-            if (!want[title]) continue;
-            const kids = [], seen = {};
-            const as = secs[i].select('a[href^="/t/"]');
-            for (let j = 0; j < as.length; j++) {
-              let tag;
-              try { tag = decodeURIComponent(String(as[j].attr('href')).slice(3).split('?')[0]); } catch (_) { continue; }
-              if (!tag || seen[tag]) continue;
-              seen[tag] = true;
-              kids.push({ id: tag, label: tag, sorts: SORTS });
-            }
-            if (kids.length) tree.push({ id: 'g' + i, label: title, children: kids });
+        const doc = hg.html.parse(await fetchHtml('/cat', ctx));
+        const tree = [], paths = {};
+        const want = { '分類精選': 1, '題材 / 屬性': 1, '按主分類找片商': 1 };
+        const secs = doc.select('section');
+        for (let i = 0; i < secs.length; i++) {
+          const h = secs[i].first('h2'), title = h ? clean(h.text()) : '';
+          if (!want[title]) continue;
+          const kids = [], seen = {};
+          for (const a of secs[i].select('a[href^="/t/"]')) {
+            const href = String(a.attr('href') || '');
+            let tag; try { tag = decodeURIComponent(href.slice(3).split('?')[0]); } catch (_) { continue; }
+            if (!tag || seen[tag]) continue;
+            seen[tag] = true; paths[tag] = href;
+            kids.push({ id: tag, label: clean(a.ownText()) || tag, sorts: SORTS });
           }
-        } catch (_) {}
-        if (!tree.some(function (g) { return g.label === '主分類'; })) tree.unshift({ id: 'main', label: '主分類', children: FALLBACK_CATS.map(function (c) { return { id: c.id, label: c.label, sorts: SORTS }; }) });
-        await hg.storage.set('cats', tree, { ttlSec: 12 * 3600 });
+          for (let offset = 0; offset < kids.length; offset += 100) tree.push({ id: title === '分類精選' && !offset ? 'main' : 'g' + i + (offset ? ':' + offset : ''), label: title + (offset ? '（' + (offset + 1) + '–' + Math.min(offset + 100, kids.length) + '）' : ''), children: kids.slice(offset, offset + 100) });
+        }
+        if (!tree.length) fail('UPSTREAM_CHANGED', '分类导航已变化');
+        await hg.storage.set('cats-paths-v2', paths, { ttlSec: 12 * 3600 });
+        await hg.storage.set('cats-v2', tree, { ttlSec: 12 * 3600 });
         return tree;
       },
       async list(params, ctx) {
         let tag = String((params && params.categoryId) || '');
         if (!tag) fail('INVALID_ARGUMENT', '缺少分类');
-        {
-          // 宿主可能把分组节点（main / g<序号>）当分类传进来，取它的第一个子标签
-          const tree = (await hg.storage.get('cats')) || [];
-          for (let i = 0; i < tree.length; i++) {
-            if (tree[i].id !== tag) continue;
-            const kids = tree[i].children || [];
-            if (kids.length) tag = String(kids[0].id);
-            break;
-          }
-        }
-        const sort = params && params.sort && /^(createdAt|viewCount|likeCount)$/.test(params.sort) ? params.sort : 'createdAt';
-        return listPath('/t/' + encodeURIComponent(tag) + '?order=' + sort, params, ctx);
+        const tree = (await hg.storage.get('cats-v2')) || [];
+        if (tree.some(g => g.id === tag)) return { items: [], next: null };
+        const paths = (await hg.storage.get('cats-paths-v2')) || {};
+        if (!paths[tag]) fail('INVALID_ARGUMENT', '请选择具体分类');
+        const url = new URL(SITE + paths[tag]);
+        if (params && params.sort && /^(createdAt|viewCount|likeCount)$/.test(params.sort)) url.searchParams.set('order', params.sort);
+        const path = url.pathname + url.search;
+        return listPath(path, params, ctx);
       },
     },
 

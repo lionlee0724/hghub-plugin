@@ -1,7 +1,7 @@
 export const meta = {
   id: 'chengguo.source',
   name: '橙果短剧',
-  version: '1.0.2',
+  version: '1.0.3',
   protocol: 1,
   kind: 'source',
   description: '橙果短剧（chengguodj.com）：首页分区、五个频道分页、搜索、详情与 HLS 直连；接口走 AES+签名，插件内自解。',
@@ -26,15 +26,6 @@ const CHANNELS = [
   { code: 'zhenren', name: '真人短剧' },
   { code: 'mogai', name: 'AI魔改' },
   { code: 'manju', name: 'AI漫剧' },
-];
-
-const HOME_SECTIONS = [
-  { title: '热播榜', path: '/api/v1/dramas?page=1' },
-  { title: '橙果原创', path: '/api/v1/channels/yuanchuang?page=1' },
-  { title: 'AI短剧', path: '/api/v1/channels/aiduanju?page=1' },
-  { title: '真人短剧', path: '/api/v1/channels/zhenren?page=1' },
-  { title: 'AI魔改', path: '/api/v1/channels/mogai?page=1' },
-  { title: 'AI漫剧', path: '/api/v1/channels/manju?page=1' },
 ];
 
 const DRAMA_RE = /^https?:\/\/(?:www\.)?chengguodj\.com\/(?:drama|play)\/([A-Za-z0-9\-_]+)/i;
@@ -208,18 +199,55 @@ export default hg => {
     }
   }
 
+  async function listCategory(params, ctx) {
+    const id = trim(params.categoryId) || 'all';
+    if (id !== 'all' && !CHANNELS.some(c => c.code === id)) {
+      throw new hg.PluginError('INVALID_ARGUMENT', '分类 ID 不合法');
+    }
+    const want = pageNo(params.cursor);
+    const path = id === 'all'
+      ? `/api/v1/dramas?page=${want}&sort=hot`
+      : `/api/v1/channels/${id}?page=${want}`;
+    let data;
+    try {
+      data = await apiData(path, {}, ctx, false);
+    } catch (error) {
+      // 频道只有一页时翻过头会 404，按没有更多处理
+      if (want > 1) return { items: [], next: null };
+      throw error;
+    }
+    const items = itemsOf(data);
+    const out = { items };
+    const page = data.pagination || {};
+    const totalPages = Number(page.total_pages);
+    if (items.length && Number.isFinite(totalPages) && totalPages > want) out.next = String(want + 1);
+    return out;
+  }
+
   return {
     home: {
       async getSections(params, ctx) {
+        if (params.cursor) return { items: [], next: null };
+        const data = await apiData('/api/v1/home', {}, ctx, false);
         const sections = [];
-        for (const sec of HOME_SECTIONS) {
-          const data = await apiData(sec.path, {}, ctx, false);
-          const items = itemsOf(data);
+        const hot = itemsOf(data.hot || {});
+        if (hot.length) sections.push({ id: 'hot', title: '热播榜', layout: 'grid', items: hot, more: data.hot.more_route === '/browse' });
+        for (const section of (Array.isArray(data.channel_sections) ? data.channel_sections : [])) {
+          if (!section.code || !section.name) continue;
+          const items = itemsOf(section);
           if (!items.length) continue;
-          sections.push({ id: `s${sections.length}`, title: sec.title, layout: 'grid', items });
+          const hasRoute = section.route === '/' + section.code && CHANNELS.some(c => c.code === section.code);
+          sections.push({ id: 'channel:' + section.code, title: trim(section.name), layout: 'grid', items, more: hasRoute });
         }
         if (!sections.length) throw new hg.PluginError('UPSTREAM_CHANGED', '首页没有取到内容');
         return { items: sections, next: null };
+      },
+
+      async listSection(params, ctx) {
+        const sectionId = trim(params.sectionId);
+        const id = sectionId === 'hot' ? 'all' : sectionId.indexOf('channel:') === 0 ? sectionId.slice(8) : '';
+        if (!id || (id !== 'all' && !CHANNELS.some(c => c.code === id))) throw new hg.PluginError('INVALID_ARGUMENT', '分区 ID 不合法');
+        return listCategory({ categoryId: id, cursor: params.cursor }, ctx);
       },
     },
 
@@ -228,30 +256,7 @@ export default hg => {
         return [{ id: 'all', label: '全部' }].concat(CHANNELS.map(c => ({ id: c.code, label: c.name })));
       },
 
-      async list(params, ctx) {
-        const id = trim(params.categoryId) || 'all';
-        if (id !== 'all' && !CHANNELS.some(c => c.code === id)) {
-          throw new hg.PluginError('INVALID_ARGUMENT', '分类 ID 不合法');
-        }
-        const want = pageNo(params.cursor);
-        const path = id === 'all'
-          ? `/api/v1/dramas?page=${want}`
-          : `/api/v1/channels/${id}?page=${want}`;
-        let data;
-        try {
-          data = await apiData(path, {}, ctx, false);
-        } catch (error) {
-          // 频道只有一页时翻过头会 404，按没有更多处理
-          if (want > 1) return { items: [], next: null };
-          throw error;
-        }
-        const items = itemsOf(data);
-        const out = { items };
-        const page = data.pagination || {};
-        const totalPages = Number(page.total_pages);
-        if (items.length && Number.isFinite(totalPages) && totalPages > want) out.next = String(want + 1);
-        return out;
-      },
+      list: listCategory,
     },
 
     search: {

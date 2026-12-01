@@ -3,7 +3,7 @@
 export const meta = {
   id: 'local.dapian',
   name: '大片网',
-  version: '0.1.2',
+  version: '0.1.3',
   protocol: 1,
   author: 'HPP 实测',
   description: 'mxpro 模板点播源，两条播放线路，播放地址需 base64 + URL 解码',
@@ -32,10 +32,11 @@ export default function (hg) {
   const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : undefined; };
   const text = (n) => (n ? n.text().trim() : '');
 
-  async function page(path, { referer, json, cache } = {}) {
+  async function page(path, { referer, json, cache, signal } = {}) {
     const res = await hg.http.fetch({
       url: path.startsWith('http') ? path : origin() + path,
       responseType: json ? 'json' : 'text',
+      signal,
       retry: 1,
       headers: referer ? { Referer: referer } : undefined,
       ...(cache === false ? {} : { cache: { ttlSec: 300 } }),
@@ -62,8 +63,8 @@ export default function (hg) {
     description: row.vod_blurb ? String(row.vod_blurb) : undefined,
   });
 
-  async function listByType(tid, pageNo, limit) {
-    const d = await page(`/index.php/ajax/data?mid=1&tid=${tid}&page=${pageNo}&limit=${limit}`, { json: true });
+  async function listByType(tid, pageNo, limit, ctx) {
+    const d = await page(`/index.php/ajax/data?mid=1&tid=${tid}&page=${pageNo}&limit=${limit}`, { json: true, signal: ctx && ctx.signal });
     if (!d || !Array.isArray(d.list)) fail('UPSTREAM_CHANGED', '列表结构已变化');
     const pc = num(d.pagecount) || 0;
     return {
@@ -86,8 +87,8 @@ export default function (hg) {
     return labels;
   }
 
-  async function getDetail({ id }) {
-    const html = await page(`/voddetail/${id}.html`);
+  async function getDetail({ id }, ctx) {
+    const html = await page(`/voddetail/${id}.html`, { signal: ctx && ctx.signal });
     const doc = hg.html.parse(html);
     if (isChallenge(doc)) fail('INTERACTION_REQUIRED', '站点要求人机验证，请先在网页中完成验证');
 
@@ -164,12 +165,13 @@ export default function (hg) {
     return s;
   }
 
-  async function resolvePlayback({ mediaId, episodeId, reason }) {
+  async function resolvePlayback({ mediaId, episodeId, reason }, ctx) {
     const m = String(episodeId).match(/^(\d+)-(\d+)-(\d+)$/);
     if (!m) fail('INVALID_ARGUMENT', '分集 ID 无效');
     const html = await page(`/vodplay/${m[1]}-${m[2]}-${m[3]}.html`, {
       referer: `${origin()}/voddetail/${m[1]}.html`,
       cache: reason === 'refresh' ? false : undefined,
+      signal: ctx && ctx.signal,
     });
     const cfg = html.match(/player_[a-z]+\s*=\s*(\{[\s\S]*?\})\s*(?:;|<\/script>)/);
     if (!cfg) fail('UPSTREAM_CHANGED', '未找到播放配置');
@@ -205,9 +207,9 @@ export default function (hg) {
       },
     },
     search: {
-      async search({ query }) {
+      async search({ query }, ctx) {
         // /vodsearch 被验证码拦截，退回 suggest 接口
-        const d = await page(`/index.php/ajax/suggest?mid=1&wd=${encodeURIComponent(query)}`, { json: true });
+        const d = await page(`/index.php/ajax/suggest?mid=1&wd=${encodeURIComponent(query)}`, { json: true, signal: ctx && ctx.signal });
         if (!d || !Array.isArray(d.list)) fail('UPSTREAM_CHANGED', '搜索结构已变化');
         return {
           items: d.list.map((r) => ({ id: String(r.id), title: String(r.name || ''), cover: img(r.pic) })).filter((i) => i.title),
@@ -216,22 +218,24 @@ export default function (hg) {
       },
     },
     home: {
-      async getSections() {
+      async getSections(_, ctx) {
         const out = [];
-        for (const [tid, label] of [[1, '电影'], [3, '剧集'], [2, '动漫'], [5, '综艺']]) {
-          const p = await listByType(tid, 1, 12);
+        for (const [tid, label] of [[1, '电影'], [2, '动漫'], [3, '剧集'], [4, '短剧'], [5, '综艺']]) {
+          const p = await listByType(tid, 1, 12, ctx);
           out.push({ id: String(tid), title: label, layout: 'row', items: p.items, more: true });
         }
         return { items: out, next: null };
       },
-      async listSection({ sectionId, cursor, limit }) {
-        return listByType(Number(sectionId), Number(cursor) || 1, limit || 24);
+      async listSection({ sectionId, cursor, limit }, ctx) {
+        if (![1, 2, 3, 4, 5].includes(Number(sectionId))) fail('INVALID_ARGUMENT', '首页分区无效');
+        return listByType(Number(sectionId), Number(cursor) || 1, limit || 24, ctx);
       },
     },
     catalog: {
-      getCategories: () => [{ id: '1', label: '电影' }, { id: '3', label: '剧集' }, { id: '2', label: '动漫' }, { id: '5', label: '综艺' }],
-      async list({ categoryId, cursor, limit }) {
-        return listByType(Number(categoryId) || 1, Number(cursor) || 1, limit || 24);
+      getCategories: () => [{ id: '1', label: '电影' }, { id: '2', label: '动漫' }, { id: '3', label: '剧集' }, { id: '4', label: '短剧' }, { id: '5', label: '综艺' }],
+      async list({ categoryId, cursor, limit }, ctx) {
+        if (![1, 2, 3, 4, 5].includes(Number(categoryId))) fail('INVALID_ARGUMENT', '分类 ID 无效');
+        return listByType(Number(categoryId), Number(cursor) || 1, limit || 24, ctx);
       },
     },
   };

@@ -1,7 +1,7 @@
 export const meta = {
   id: 'dhvideo.source',
   name: '豆花电影网',
-  version: '1.0.1',
+  version: '1.0.2',
   protocol: 1,
   kind: 'source',
   description: '豆花电影网（dhvideo.cc）：五个频道分页、搜索、多线路详情；播放走 /api/m3u8 跳转到 HLS，遇 sha1 工作量校验时插件内自行求解。',
@@ -195,21 +195,40 @@ export default hg => {
   return {
     home: {
       async getSections(params, ctx) {
+        const doc = await fetchDoc('/', ctx, 900);
         const sections = [];
-        for (const cat of CATS) {
-          let doc;
-          try {
-            doc = await fetchDoc(`/${cat.id}.html`, ctx, 900);
-          } catch (error) {
-            if (error && (error.code === 'RATE_LIMITED' || error.code === 'CANCELLED')) throw error;
-            continue;
-          }
-          const items = cardsOf(doc, cat.type);
-          if (!items.length) continue;
-          sections.push({ id: `s${sections.length}`, title: `最新${cat.label}`, layout: 'grid', items });
+        const banners = [];
+        for (const slide of doc.select('.swiper-slide')) {
+          const link = slide.first('a[href]');
+          const m = norm(link && link.attr('href')).match(HREF_MEDIA_RE);
+          const head = slide.first('h2');
+          const title = trim(head && head.text());
+          if (!m || !title) continue;
+          const img = slide.first('img');
+          const cover = coverOf(img && (img.attr('data-src') || img.attr('src')));
+          banners.push({ id: m[1] + '_' + m[2] + '-' + m[3], title, type: m[1] === 'movie' ? 'movie' : 'series', ...(cover ? { cover, backdrop: cover } : {}) });
+        }
+        if (banners.length) sections.push({ id: 'featured', title: '推荐', layout: 'banner', items: banners });
+        for (const block of doc.select('section')) {
+          const head = block.first('h2');
+          const title = trim(head && head.text());
+          const cat = CATS.find(c => c.label === title);
+          if (!cat) continue;
+          const items = cardsOf(block, cat.type);
+          if (items.length) sections.push({ id: 'cat:' + cat.id, title, layout: 'grid', items, more: true });
         }
         if (!sections.length) throw new hg.PluginError('UPSTREAM_CHANGED', '首页没有取到内容');
         return { items: sections, next: null };
+      },
+      async listSection(params, ctx) {
+        const id = norm(params.sectionId).replace(/^cat:/, '');
+        const cat = CATS.find(c => c.id === id);
+        if (!cat) throw new hg.PluginError('INVALID_ARGUMENT', '未知首页分区');
+        const page = pageNo(params.cursor);
+        const doc = await fetchDoc('/' + cat.id + '.html?page=' + page, ctx, 300);
+        const items = cardsOf(doc, cat.type);
+        const nextLink = '/' + cat.id + '.html?page=' + (page + 1);
+        return { items, next: items.length && doc.select('a[href="' + nextLink + '"]').length ? String(page + 1) : null };
       },
     },
 
