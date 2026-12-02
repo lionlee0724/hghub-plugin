@@ -863,3 +863,18 @@ AES-128 密钥   200 / 16 B
 - 部分站仍受超时、403／429、资源404或菜单证据缺口影响；Node／HTTP检查不代表手机、QuickJS或原生解码通过。
 
 逐站版本、证据范围和限制见 [首页与分类审计](docs/catalog-audit-2026-12-01.md)。
+
+---
+
+## 19. 新增 `ai2048`（麻豆传媒AI）0.1.0
+
+站点 `https://2048ai2.com/media/`，版本 `0.1.0`，`mature: true`，订阅 61 → 62。
+
+- 只做三类视频内容：首页三区（AI 短剧）、最近更新、原创精选；不接入图文帖子流。
+- 从站点已发布的前端 bundle 还原真实路由：`/short-dramas/home`、`/short-dramas/latest`、`/categories?menuId=1`、`/videos?categoryId=`、`/short-dramas/{id}`、`/search?q=`。
+- `/videos` 会忽略 `menuId` 并返回全站 22247 条，只有 `categoryId` 生效；搜索必须用 `q`，用 `keyword` 会返回全库。
+- 封面是自定义加密，前 100 字节 XOR key `2020-zq3-888`，用 `transformResource` 纯计算还原，可重复调用。
+- 原始 m3u8 直链 403，必须走 `/api/v1/m3u8/proxy?path=`；返回 AES-128 清单，分片为绝对地址。
+- 真实回归：三区顺序、封面物化、分类与分页无重叠、搜索、7 集详情、首末集 HLS 200、参数校验与取消均通过。
+
+未在真实 HGhub QuickJS、原生播放器或手机上验证；Node 模拟与直连通过不等于设备解码通过。详见 [ai2048 接入记录](docs/ai2048.md)。
