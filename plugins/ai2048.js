@@ -50,12 +50,19 @@ const IMAGE_TRANSFORM = 'ai2048-cover';
 const IMG_XOR_KEY = '2020-zq3-888';
 
 export default function (hg) {
+  // hg.endpoint.current.url 是纯 origin（协议要求），API 路径必须单独拼，
+  // 否则会把 "/api/v1" 丢掉、请求变成 https://host/short-dramas/home 而 404。
   const ORIGIN = (() => {
     const cur = hg.endpoint && hg.endpoint.current;
-    const url = cur && typeof cur.url === 'string' ? cur.url.replace(/\/+$/, '') : '';
-    if (url && /^https?:\/\//.test(url)) return url;
-    return API;
+    const url = cur && typeof cur.url === 'string' ? cur.url.trim() : '';
+    if (!url) return 'https://mdaiapi.2346dv1m.work';
+    try {
+      const u = new URL(url);
+      if (u.protocol === 'https:' || u.protocol === 'http:') return u.origin;
+    } catch (e) { /* 非法线路退回内置 */ }
+    return 'https://mdaiapi.2346dv1m.work';
   })();
+  const API_PATH = '/api/v1';
 
   function fail(code, message) {
     throw new hg.PluginError(code, message);
@@ -102,7 +109,7 @@ export default function (hg) {
   function streamOf(url) {
     const path = cdnPath(url);
     if (!path) return null;
-    return { url: ORIGIN + '/m3u8/proxy?path=' + encodeURIComponent(path), headers: headers(), format: 'hls', kind: 'hls' };
+    return { url: ORIGIN + API_PATH + '/m3u8/proxy?path=' + encodeURIComponent(path), headers: headers(), format: 'hls', kind: 'hls' };
   }
 
   function toItem(row) {
@@ -152,7 +159,7 @@ export default function (hg) {
       return encodeURIComponent(k) + '=' + encodeURIComponent(String(o.query[k]));
     }).join('&') : '';
     const res = await hg.http.fetch({
-      url: ORIGIN + path + query,
+      url: ORIGIN + API_PATH + path + query,
       method: 'GET',
       headers: headers(),
       responseType: 'text',
@@ -222,7 +229,8 @@ export default function (hg) {
   }
 
   return {
-    endpoints: { list() { return [{ id: 'main', label: '主站', url: API }]; } },
+    // 协议要求 Endpoint.url 是纯 origin；带路径会被宿主当作 origin 使用并丢掉 API 前缀。
+    endpoints: { list() { return [{ id: 'main', label: '主站', url: 'https://mdaiapi.2346dv1m.work' }]; } },
 
     home: {
       async getSections(params, ctx) {
