@@ -878,3 +878,9 @@ AES-128 密钥   200 / 16 B
 - 真实回归：三区顺序、封面物化、分类与分页无重叠、搜索、7 集详情、首末集 HLS 200、参数校验与取消均通过。
 
 未在真实 HGhub QuickJS、原生播放器或手机上验证；Node 模拟与直连通过不等于设备解码通过。详见 [ai2048 接入记录](docs/ai2048.md)。
+
+## 20. 修复麻豆传媒AI分集播放失败
+
+`ai2048` 升至 `0.1.1`。根因为 HLS `Stream` 把 `kind` 错填为 `hls`；HGhub 宿主只接受 `media`、`page`、`external`，并会过滤无效流，故播放器收到空流。修正为 `kind: 'media'`，`format: 'hls'` 保持不变。
+
+回归：纯 origin endpoint 下分集解析成功；首集与末集的 API HLS 清单均 HTTP 200，AES-128 密钥 HTTP 200（16 字节），首个媒体分片 Range 请求 HTTP 206。原生 HGhub UI/播放器仍需在更新后的运行版本实机确认。

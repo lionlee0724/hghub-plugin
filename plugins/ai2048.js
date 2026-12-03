@@ -18,7 +18,7 @@
 export const meta = {
   id: 'ai2048',
   name: '麻豆传媒AI',
-  version: '0.1.0',
+  version: '0.1.1',
   protocol: 1,
   description: '麻豆传媒AI（2048ai2.com/media）：AI 短剧首页三区、最近更新、原创精选分类，支持搜索、详情与 HLS 播放。',
   author: 'community',
@@ -109,7 +109,7 @@ export default function (hg) {
   function streamOf(url) {
     const path = cdnPath(url);
     if (!path) return null;
-    return { url: ORIGIN + API_PATH + '/m3u8/proxy?path=' + encodeURIComponent(path), headers: headers(), format: 'hls', kind: 'hls' };
+    return { url: ORIGIN + API_PATH + '/m3u8/proxy?path=' + encodeURIComponent(path), headers: headers(), format: 'hls', kind: 'media' };
   }
 
   function toItem(row) {
