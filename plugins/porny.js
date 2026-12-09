@@ -1,7 +1,7 @@
 export const meta = {
   id: 'porny',
   name: '91Porny（九色）',
-  version: '1.0.2',
+  version: '1.0.3',
   protocol: 1,
   description: '91Porny / 九色（91porny.com）：14 个榜单分类、搜索、详情与 HLS 播放。',
   author: 'community',
@@ -70,6 +70,21 @@ export default function (hg) {
     return m ? parseInt(m[1], 10) !== page : false;
   }
 
+  function cardPoster(link) {
+    const img = link.first('img');
+    const box = link.first('.img[style]');
+    const css = (box && box.attr('style')) || link.attr('style') || '';
+    const bg = /(?:^|;)\s*background(?:-image)?\s*:\s*[^;]*?\burl\(\s*(?:"([^"]+)"|'([^']+)'|([^'")]+?))\s*\)/i.exec(css);
+    for (const raw of [img && img.attr('data-src'), img && img.attr('src'), bg && (bg[1] || bg[2] || bg[3])]) {
+      if (!raw || !raw.trim() || raw.trim().startsWith('#')) continue;
+      try {
+        const u = new URL(raw.trim(), SITE + '/');
+        if (/^https?:$/.test(u.protocol) && !u.username && !u.password) return u.href;
+      } catch { /* ignore invalid placeholder */ }
+    }
+    return '';
+  }
+
   function parseCards(html) {
     const doc = hg.html.parse(html);
     const items = [], seen = {};
@@ -84,9 +99,8 @@ export default function (hg) {
       if (!title) continue;
       seen[id] = 1;
       const it = { id, title, type: 'movie' };
-      const img = c.first('img');
-      let cover = img && (img.attr('data-src') || img.attr('src'));
-      if (cover) it.cover = abs(cover);
+      const cover = cardPoster(a);
+      if (cover) it.cover = cover;
       const dur = c.first('small.layer');
       if (dur) { const n = clean(dur.text()); if (n) it.badge = n.slice(0, 8); }
       const au = c.first('a[href^="/author/"]');

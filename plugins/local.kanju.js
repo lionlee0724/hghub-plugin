@@ -1,7 +1,7 @@
 // Local development plugin. API shapes verified against kanju.ai on 2026-11-15.
 // Request signing is the public website's client protocol; no account tokens are embedded.
 export const meta = {
-  id: 'local.kanju', name: '看剧AI', version: '0.1.3', protocol: 1,
+  id: 'local.kanju', name: '看剧AI', version: '0.1.4', protocol: 1,
   description: '看剧AI 的公开片库、搜索、详情和播放；播放使用站点游客会话与正常额度。',
   homepage: 'https://kanju.ai/', author: 'Local development',
   timeouts: { read: 30, playback: 60 },
@@ -142,11 +142,27 @@ export default function (hg) {
         const key=l=>l.provider_id?JSON.stringify([l.provider_id,l.resolve_mode||'',l.label||l.provider_name||'']):l.id;
         const seen=new Set();
         const lines=resolved.line_options.filter(l=>{const id=key(l);if(seen.has(id))return false;seen.add(id);return true;});
-        const selected=lines.find(l=>key(l)===serverId)||(lines.find(l=>l.selected)||lines[0]);
+        let selected=lines.find(l=>key(l)===serverId)||(lines.find(l=>l.selected)||lines[0]);
         let line=selected;
         if(line.url_kind==='resolve_ticket'||line.url?.startsWith('resolve://')) {
           const ticket=line.url.slice('resolve://'.length);
-          try{line=(await api('/v1/playback/resolve-line',{view:'compact'},ctx,{ticket})).line;}catch(e){if(e.code!=='AUTH_REQUIRED')throw e;await guest(ctx);line=(await api('/v1/playback/resolve-line',{view:'compact'},ctx,{ticket})).line;}
+          try {
+            try { line=(await api('/v1/playback/resolve-line',{view:'compact'},ctx,{ticket})).line; }
+            catch(e) {
+              if(e.code!=='AUTH_REQUIRED')throw e;
+              await guest(ctx);
+              line=(await api('/v1/playback/resolve-line',{view:'compact'},ctx,{ticket})).line;
+            }
+          } catch(e) {
+            // 只处理本集已选票据消失的情形，不再申请票据、消耗额度或切换用户手动指定的线路。
+            if(e.code!=='NOT_FOUND' || serverId || ctx.signal.aborted)throw e;
+            const direct=lines.find(l=>l!==selected && l.resolve_mode==='direct' &&
+              l.locked!==true && l.can_play!==false && l.requires_login!==true && l.requires_vip!==true &&
+              /^https:\/\//i.test(l.url||'') &&
+              (/^(?:hls|m3u8|mp4|progressive)$/i.test(l.url_kind||'') || /\.(?:m3u8|mp4|m4v|webm)(?:[?#]|$)/i.test(l.url)));
+            if(!direct)throw e;
+            selected=line=direct;
+          }
         }
         if(!line?.url||!/^https:\/\//.test(line.url))fail('站点播放地址结构已变化');
         // Some resolved CDN URLs have no extension and report url_kind=unknown.

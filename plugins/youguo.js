@@ -3,7 +3,7 @@
 export const meta = {
   id: 'youguo',
   name: '柚果',
-  version: '0.1.2',
+  version: '0.1.3',
   protocol: 1,
   description: '柚果（Youavhub）：MacCMS JSON 接口，分类、列表、搜索、详情与 m3u8 直连播放。',
   author: 'lionlee0724',
@@ -63,12 +63,23 @@ export default function (hg) {
     return body;
   }
 
+  function picture(row) {
+    for (const raw of [row.vod_pic, row.vod_pic_thumb]) {
+      if (!str(raw)) continue;
+      try {
+        const u = new URL(str(raw), origin() + '/');
+        if (/^https?:$/.test(u.protocol) && !u.username && !u.password) return u.href;
+      } catch { /* try the alternate image field */ }
+    }
+    return '';
+  }
+
   function toItem(row) {
     const id = str(row.vod_id) || String(num(row.vod_id) || '');
     const title = str(row.vod_name);
     if (!id || !title) return null;
     const item = { id, title, type: 'movie' };
-    const cover = str(row.vod_pic);
+    const cover = picture(row);
     if (cover) item.cover = cover;
     const remark = str(row.vod_remarks);
     if (remark) item.badge = remark.slice(0, 8);
@@ -149,7 +160,7 @@ export default function (hg) {
         const m = str(params.sectionId).match(/^cat:(\d+)$/);
         if (!m) fail('INVALID_ARGUMENT', '未知首页分区');
         const pg = Math.max(1, parseInt(str(params.cursor) || '1', 10) || 1);
-        const body = await api({ ac: 'list', t: m[1], pg: String(pg) }, ctx);
+        const body = await api({ ac: 'detail', t: m[1], pg: String(pg) }, ctx);
         return { items: itemsOf(body.list), next: (num(body.pagecount) || 0) > pg ? String(pg + 1) : null };
       },
     },
@@ -168,7 +179,7 @@ export default function (hg) {
       async list(params, ctx) {
         const tid = str(params && params.categoryId);
         const pg = Math.max(1, parseInt(str(params && params.cursor) || '1', 10) || 1);
-        const body = await api({ ac: 'list', ...(tid ? { t: tid } : {}), pg: String(pg) }, ctx);
+        const body = await api({ ac: 'detail', ...(tid ? { t: tid } : {}), pg: String(pg) }, ctx);
         const pageCount = num(body.pagecount) || 0;
         return { items: itemsOf(body.list), next: pageCount > pg ? String(pg + 1) : null };
       },
@@ -179,7 +190,7 @@ export default function (hg) {
         const q = str(params && params.query);
         if (!q) return { items: [], next: null };
         const pg = Math.max(1, parseInt(str(params && params.cursor) || '1', 10) || 1);
-        const body = await api({ wd: q, pg: String(pg) }, ctx);
+        const body = await api({ ac: 'detail', wd: q, pg: String(pg) }, ctx);
         const pageCount = num(body.pagecount) || 0;
         return { items: itemsOf(body.list), next: pageCount > pg ? String(pg + 1) : null };
       },
@@ -215,7 +226,7 @@ export default function (hg) {
         }
         if (!playlists.length) fail('UPSTREAM_CHANGED', '未取到播放地址');
         playlists.sort((a, b) => Number(b.episodes.some((e) => /\.m3u8(\?|$)/i.test(e.id))) - Number(a.episodes.some((e) => /\.m3u8(\?|$)/i.test(e.id))));
-        const cover = str(row.vod_pic);
+        const cover = picture(row);
         const desc = str(row.vod_blurb) || str(row.vod_content);
         const tags = str(row.vod_class).split(/[,，/]/).map((s) => s.trim()).filter(Boolean);
         return {

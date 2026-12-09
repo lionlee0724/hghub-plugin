@@ -2,7 +2,7 @@ const origin = "https://www.kanmovie.com.cn";
 const fields = { id: /^[\w.-]+~\d+$/, hls: /\.m3u8$/i, video: /\.mp4$/i };
 
 export const meta = {
-  id: "local.kanmovie", name: "西瓜影视", version: "0.1.2", protocol: 1,
+  id: "local.kanmovie", name: "西瓜影视", version: "0.1.3", protocol: 1,
   homepage: "https://www.kanmovie.com.cn/", linkDomains: ["www.kanmovie.com.cn"],
 };
 
@@ -21,9 +21,16 @@ export default function (hg) {
       year: Number(video.year) || undefined, description: video.content };
   }
 
-  function parsePlaylists(video) {
+  function directFormat(url) {
+    try {
+      const path = new URL(url).pathname;
+      return fields.hls.test(path) ? 'hls' : fields.video.test(path) ? 'progressive' : null;
+    } catch { return null; }
+  }
+
+  function parsePlaylists(video, sourceKey) {
     const lines = (video.playFrom || "").split("$$$");
-    return (video.playUrl || "").split("$$$").flatMap((line, i) => {
+    const lists = (video.playUrl || "").split("$$$").flatMap((line, i) => {
       const seen = new Set();
       const episodes = [];
       for (const entry of line.split("#")) {
@@ -38,6 +45,13 @@ export default function (hg) {
       }
       return episodes.length ? [{ id: lines[i] || String(i + 1), label: lines[i], episodes }] : [];
     });
+    // 仅调整展示顺序；线路/分集 ID 不变。混合线路排在全直连之后、纯网页之前。
+    return lists.map((p, index) => {
+      const n = p.episodes.filter(e => directFormat(e.url)).length;
+      return { p, index, rank: n === p.episodes.length ? 0 : n ? 1 : 2,
+        preferred: sourceKey === 'lovedan.net' && p.id === 'jinyingm3u8' };
+    }).sort((a, b) => a.rank - b.rank || Number(b.preferred) - Number(a.preferred) || a.index - b.index)
+      .map(row => row.p);
   }
 
   async function detail(id, ctx) {
@@ -45,7 +59,7 @@ export default function (hg) {
     try {
       const { video } = await request(`${origin}/api/detail-snapshot`, { id }, ctx);
       if (video?.apiId === id) {
-        const playlists = parsePlaylists(video);
+        const playlists = parsePlaylists(video, id.split("~")[0]);
         if (playlists.length) return { item: item(video, id), playlists };
       }
     } catch (error) {
@@ -70,13 +84,10 @@ export default function (hg) {
     if (!raw?.vod_name) throw new hg.PluginError("NOT_FOUND", "采集来源未找到该作品");
     const video = { name: raw.vod_name, pic: raw.vod_pic, picThumb: raw.vod_pic_thumb,
       year: raw.vod_year, content: raw.vod_content, playFrom: raw.vod_play_from, playUrl: raw.vod_play_url };
-    const playlists = parsePlaylists(video);
+    const playlists = parsePlaylists(video, sourceKey);
     if (!playlists.length) throw new hg.PluginError("NOT_FOUND", "作品没有可用的播放列表");
-    if (sourceKey === "lovedan.net") {
-      // 该采集源的常用首选线路不可达，优先已验证可解码的金鹰线路。
-      const index = playlists.findIndex(p => p.id === "jinyingm3u8");
-      if (index > 0) playlists.unshift(...playlists.splice(index, 1));
-    }
+
+
     return { item: item(video, id), playlists };
   }
 
@@ -134,9 +145,8 @@ export default function (hg) {
         const playlist = playlistId ? playlists.find(p => p.id === playlistId) : playlists.find(p => p.episodes.some(e => e.id === episodeId));
         const episode = playlist?.episodes.find(e => e.id === episodeId);
         if (!episode) throw new hg.PluginError("NOT_FOUND", "分集已不存在");
-        const path = new URL(episode.url).pathname;
-        if (fields.hls.test(path)) return { streams: [{ format: "hls", url: episode.url }] };
-        if (fields.video.test(path)) return { streams: [{ format: "progressive", url: episode.url }] };
+        const format = directFormat(episode.url);
+        if (format) return { streams: [{ kind: "media", format, url: episode.url }] };
         return { streams: [{ kind: "page", url: episode.url }] };
       },
     },

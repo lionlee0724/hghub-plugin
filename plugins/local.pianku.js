@@ -3,7 +3,7 @@
 export const meta = {
   id: 'local.pianku',
   name: '片库',
-  version: '0.1.2',
+  version: '0.1.3',
   protocol: 1,
   author: 'HPP 实测',
   description: '页面解析型点播源，含多条播放线路',
@@ -13,6 +13,8 @@ export const meta = {
   settings: [
     { key: 'lineOrder', type: 'select', label: '优先播放线路', default: 'auto',
       options: [{ value: 'auto', label: '自动' }, { value: '2', label: '备用线路' }, { value: '1', label: '腾讯' }] },
+    { key: 'pageAction', type: 'select', label: '仅有播放网页时', default: 'resolver',
+      options: [{ value: 'resolver', label: '使用已安装的解析器' }, { value: 'external', label: '用浏览器打开原网页' }] },
   ],
 };
 
@@ -131,7 +133,7 @@ export default function (hg) {
       for (const a of pane.select('a.play-btn-item')) {
         const href = a.attr('href') || '';
         const m = href.match(/\/vodplay\/(\d+)-(\d+)-(\d+)\.html/);
-        if (!m) continue;
+        if (!m || m[1] !== String(id)) continue;
         index += 1;
         const ep = {
           id: `${m[1]}-${m[2]}-${m[3]}`,
@@ -163,9 +165,9 @@ export default function (hg) {
   }
 
   // ---------- 播放 ----------
-  async function resolvePlayback({ episodeId, reason }, ctx) {
+  async function resolvePlayback({ mediaId, episodeId, reason }, ctx) {
     const m = String(episodeId).match(/^(\d+)-(\d+)-(\d+)$/);
-    if (!m) fail('INVALID_ARGUMENT', '分集 ID 无效');
+    if (!m || m[1] !== String(mediaId)) fail('INVALID_ARGUMENT', '分集不属于所选作品');
     const playUrl = `${origin()}/vodplay/${m[1]}-${m[2]}-${m[3]}.html`;
     // reason: refresh 时不走缓存
     const res = await hg.http.fetch({
@@ -184,29 +186,41 @@ export default function (hg) {
     let obj;
     try { obj = JSON.parse(cfg[1]); } catch { fail('UPSTREAM_CHANGED', '播放配置不是有效 JSON'); }
     // 本站这个模板的 encrypt 恒为 0；非 0 时地址是多层 URL 编码
-    let url = String(obj.url || '');
-    if (obj.encrypt && obj.encrypt !== 0) {
-      for (let i = 0; i < 4; i++) {
-        const next = decodeURIComponent(url);
+    let url = String(obj.url || '').trim();
+    if (Number(obj.encrypt)) {
+      for (let i = 0; i < 4 && !/^https?:\/\//i.test(url); i++) {
+        let next;
+        try { next = decodeURIComponent(url); } catch { break; }
         if (next === url) break;
         url = next;
       }
     }
-    if (!/^https?:\/\//.test(url)) fail('UPSTREAM_CHANGED', '播放地址无效');
-
-    // 大站点的地址是播放页而不是流，交给解析器插件
-    const bigSite = /^https:\/\/(v|www)\.qq\.com\/|^https:\/\/(v|www)\.youku\.com\/|^https:\/\/www\.bilibili\.com\//.test(url);
-    if (bigSite) {
-      return { streams: [{ url, kind: 'page' }] };
+    let u;
+    try { u = new URL(url); } catch { fail('UPSTREAM_CHANGED', '播放地址无效'); }
+    if (!/^https?:$/.test(u.protocol) || u.username || u.password) fail('UPSTREAM_CHANGED', '播放地址无效');
+    const headers = { Referer: origin() + '/' };
+    const page = () => ({
+      streams: [{ url, kind: hg.settings.get('pageAction') === 'external' ? 'external' : 'page' }],
+    });
+    if (/\.s?html?$/i.test(u.pathname)) return page();
+    let format = /\.m3u8$/i.test(u.pathname) ? 'hls'
+      : /\.(?:mp4|m4v|webm|mov)$/i.test(u.pathname) ? 'progressive' : null;
+    if (!format) {
+      if (/(^|\.)(?:qq\.com|youku\.com|bilibili\.com|iqiyi\.com|mgtv\.com)$/i.test(u.hostname)) return page();
+      // 扩展名不足以判断时只读取响应头；HTML、不可识别和拒绝 HEAD 的站点交还网页处理。
+      try {
+        const probe = await hg.http.fetch({ url, method: 'HEAD', headers, credentials: 'omit',
+          signal: ctx.signal, timeoutMs: 8000, maxBytes: 1024 });
+        const mime = String(probe.headers?.['content-type'] || '').split(';')[0].trim();
+        if (probe.ok && /^(?:application\/(?:vnd\.apple\.mpegurl|x-mpegurl)|audio\/(?:x-)?mpegurl)$/i.test(mime)) format = 'hls';
+        else if (probe.ok && /^video\/(?:mp4|webm|quicktime|ogg)$/i.test(mime)) format = 'progressive';
+      } catch (error) {
+        if (ctx.signal?.aborted || error?.code === 'CANCELLED') throw error;
+      }
+      if (!format) return page();
     }
-
-    const isHls = /\.m3u8(\?|$)/i.test(url);
     return {
-      streams: [{
-        url,
-        format: isHls ? 'hls' : 'progressive',
-        headers: { Referer: origin() + '/' },
-      }],
+      streams: [{ url, kind: 'media', format, headers }],
       servers: [],
       expiresAt: Date.now() + 2 * 60 * 60 * 1000,
     };

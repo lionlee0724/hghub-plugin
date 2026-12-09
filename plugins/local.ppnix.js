@@ -8,7 +8,7 @@ const subtitleInfo = {
 };
 
 export const meta = {
-  id: "local.ppnix", name: "PPnix", version: "0.1.1", protocol: 1,
+  id: "local.ppnix", name: "PPnix", version: "0.1.2", protocol: 1,
   homepage: "https://www.ppnix.com/", linkDomains: ["www.ppnix.com"],
   requires: [{ type: "api", name: "html.parse" }],
 };
@@ -68,7 +68,22 @@ export default function (hg) {
     };
   }
 
+  // 与站点公开 Hls.js 的软件读取路径相同：读响应前四个 32 位字，而非将文本按 hex 解码。
+  // 仅在本站的特殊密钥响应上处理；标准 HLS key 原样传递，不触碰清单、分片或访问权限。
+  function transformResource({ kind, name, url, data }) {
+    if (kind !== 'key' || name !== 'ppnix-hls-key' || !(data instanceof Uint8Array)) {
+      throw new hg.PluginError('INVALID_ARGUMENT', '未知的 PPnix 资源变换');
+    }
+    if (data.length === 16) return { data, contentType: 'application/octet-stream' };
+    if (new URL(url).origin === origin && data.length === 32 &&
+        data.every(b => (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102))) {
+      return { data: data.slice(0, 16), contentType: 'application/octet-stream' };
+    }
+    throw new hg.PluginError('UPSTREAM_CHANGED', 'PPnix 返回了不支持的 HLS 密钥格式');
+  }
+
   return {
+    transformResource,
     home: {
       listSection({ sectionId, cursor }, ctx) {
         const target = cursor || (sectionId.startsWith('p:') ? sectionId.slice(2) : '');
@@ -110,7 +125,8 @@ export default function (hg) {
         const { item, videoId, languages } = await detail(mediaId, ctx);
         if (!item.playlists[0].episodes.some(e => e.id === episodeId)) throw new hg.PluginError("NOT_FOUND", "分集已不存在");
         return {
-          streams: [{ format: "hls", url: `${origin}/info/m3u8/${videoId}/${episodeId}.m3u8` }],
+          streams: [{ kind: "media", format: "hls", url: `${origin}/info/m3u8/${videoId}/${episodeId}.m3u8`,
+            transforms: { key: { type: "plugin", name: "ppnix-hls-key" } } }],
           subtitles: languages.map(code => ({
             ...subtitleInfo[code], format: "srt", url: `${origin}/info/subtitle/${videoId}/${episodeId}/${code}.srt`,
           })),

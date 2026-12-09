@@ -1,7 +1,7 @@
 export const meta = {
   id: 'cg91.source',
   name: '91吃瓜',
-  version: '1.0.4',
+  version: '1.0.5',
   protocol: 1,
   kind: 'source',
   description: '91吃瓜网（91cg1.com）：视频分类分页、搜索、详情多段视频；正文封面是 AES-128-CBC 密文，交给宿主原生 transform 解密；播放走 DPlayer 配置里的 HLS 直链。',
@@ -26,6 +26,16 @@ function coverRef(rawUrl) {
     url: url.replace(/^http:\/\//i, 'https://'),
     transform: { type: 'aes-cbc', key: PIC_KEY_B64, iv: PIC_IV_B64, padding: 'pkcs7' },
   };
+}
+
+function normalizedPosterRef(rawUrl) {
+  let url;
+  try { url = new URL(rawUrl); } catch { return ''; }
+  if (!/^https?:$/.test(url.protocol) || url.username || url.password ||
+      !/\.(jpe?g|png|webp|gif)$/i.test(url.pathname)) return '';
+  if (url.protocol === 'http:') url.protocol = 'https:';
+  const descriptor = coverRef(url.origin + url.pathname);
+  return descriptor ? { ...descriptor, url: url.href } : '';
 }
 
 const CATS = [
@@ -124,7 +134,22 @@ export default hg => {
     return out;
   }
 
-  function cardsOf(root) {
+  function cardPoster(card) {
+    for (const script of card.select('script')) {
+      const match = /(?:^|[;\n])\s*(?:window\.)?loadBannerDirect\s*\(\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*,/.exec(script.html());
+      if (!match) continue;
+      const literal = match[1];
+      try {
+        // 当前模板使用 JSON 字符串（含转义斜杠）；旧模板使用单引号。只读首个参数，不执行脚本。
+        const value = literal[0] === '"' ? JSON.parse(literal) : literal.slice(1, -1).replace(/\\(['\\/])/g, '$1');
+        const ref = normalizedPosterRef(value);
+        if (ref) return ref;
+      } catch { /* unrelated or malformed banner */ }
+    }
+    return '';
+  }
+
+  function cardsOf(root, verifiedAnimationTemplate = false) {
     const out = [];
     const seen = new Set();
     for (const card of root.select('div.post-card')) {
@@ -135,8 +160,9 @@ export default hg => {
       if (!title) continue;
       seen.add(m[1]);
       const item = { id: m[1], title, type: 'movie' };
-      const banner = card.html().match(/loadBannerDirect\(\s*'([^']+)'/);
-      const cover = coverRef(banner ? banner[1] : '');
+      // 新模板只在已核验的动漫栏目使用；其余入口保留旧版行为。
+      const legacy = !verifiedAnimationTemplate && card.html().match(/loadBannerDirect\(\s*'([^']+)'/);
+      const cover = verifiedAnimationTemplate ? cardPoster(card) : coverRef(legacy && legacy[1]);
       if (cover) item.cover = cover;
       const badge = card.first('span.wraps');
       const badgeText = trim(badge && badge.text());
@@ -210,7 +236,7 @@ export default hg => {
         const want = pageNo(params.cursor);
         const base = `/category/${cat.slug}/`;
         const doc = await fetchDoc(want === 1 ? base : `${base}${want}/`, ctx, 300);
-        const items = cardsOf(doc);
+        const items = cardsOf(doc, cat.slug === 'crdm');
         const out = { items };
         if (items.length && hasNext(doc, `${base}${want + 1}/`)) out.next = String(want + 1);
         return out;

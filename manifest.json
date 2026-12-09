@@ -82,7 +82,7 @@
     {
       "id": "cg91.source",
       "name": "91吃瓜",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "description": "91吃瓜网（91cg1.com）：视频分类分页、搜索、详情多段视频；正文封面是 AES-128-CBC 密文，交给宿主原生 transform 解密；播放走 DPlayer 配置里的 HLS 直链。",
       "url": "plugins/cg91.source.js"
     },
@@ -264,28 +264,28 @@
     {
       "id": "local.kanju",
       "name": "看剧AI",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "description": "看剧AI 的公开片库、搜索、详情和播放；播放使用站点游客会话与正常额度。",
       "url": "plugins/local.kanju.js"
     },
     {
       "id": "local.kanmovie",
       "name": "西瓜影视",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "description": "",
       "url": "plugins/local.kanmovie.js"
     },
     {
       "id": "local.pianku",
       "name": "片库",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "description": "页面解析型点播源，含多条播放线路",
       "url": "plugins/local.pianku.js"
     },
     {
       "id": "local.ppnix",
       "name": "PPnix",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "description": "",
       "url": "plugins/local.ppnix.js"
     },
@@ -299,14 +299,14 @@
     {
       "id": "meiguo",
       "name": "美果",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "description": "美果（shiresm.lol）：MacCMS 页面站，分类、列表、搜索、详情与 m3u8 直连播放。",
       "url": "plugins/meiguo.js"
     },
     {
       "id": "miguo",
       "name": "米果",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "description": "米果（dmxq40.com）：MacCMS 页面站，分类、列表、搜索、详情与 m3u8 直连播放。",
       "url": "plugins/miguo.js"
     },
@@ -334,7 +334,7 @@
     {
       "id": "ningguo",
       "name": "柠果",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "description": "柠果（toptv15.cyou）：MacCMS 页面站，分类、列表、搜索、详情与 m3u8 直连播放。",
       "url": "plugins/ningguo.js"
     },
@@ -362,7 +362,7 @@
     {
       "id": "porny",
       "name": "91Porny（九色）",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "description": "91Porny / 九色（91porny.com）：14 个榜单分类、搜索、详情与 HLS 播放。",
       "url": "plugins/porny.js"
     },
@@ -390,7 +390,7 @@
     {
       "id": "taoguo",
       "name": "桃果",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "description": "桃果（lujj31.buzz）：MacCMS 页面站，分类、列表、搜索、详情与 m3u8 直连播放。",
       "url": "plugins/taoguo.js"
     },
@@ -404,7 +404,7 @@
     {
       "id": "xhamster",
       "name": "xHamster",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "description": "xHamster：分类、搜索、详情与多清晰度播放。",
       "url": "plugins/xhamster.js"
     },
@@ -432,7 +432,7 @@
     {
       "id": "youguo",
       "name": "柚果",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "description": "柚果（Youavhub）：MacCMS JSON 接口，分类、列表、搜索、详情与 m3u8 直连播放。",
       "url": "plugins/youguo.js"
     }

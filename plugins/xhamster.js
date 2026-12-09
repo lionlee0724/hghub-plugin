@@ -1,7 +1,7 @@
 export const meta = {
   id: 'xhamster',
   name: 'xHamster',
-  version: '1.0.2',
+  version: '1.0.3',
   protocol: 1,
   description: 'xHamster：分类、搜索、详情与多清晰度播放。',
   author: 'community',
@@ -111,6 +111,28 @@ export default function (hg) {
     }
   }
 
+  function workURL(id) {
+    if (typeof id !== 'string' || !id.trim()) fail('INVALID_ARGUMENT', '缺少作品 ID');
+    const base = new URL(origin());
+    let u;
+    try { u = new URL(id, base.origin + '/'); } catch { fail('INVALID_ARGUMENT', '作品地址无效'); }
+    if (!/^https?:$/.test(u.protocol) || u.origin !== base.origin || u.username || u.password || u.pathname === '/') {
+      fail('INVALID_ARGUMENT', '作品地址不属于当前线路');
+    }
+    return base.origin + u.pathname;
+  }
+
+  function detailPoster(doc, settings, pageUrl) {
+    const og = doc.first('meta[property="og:image"]');
+    for (const raw of [settings?.videoInfo?.thumbUrl, og && og.attr('content')]) {
+      if (typeof raw !== 'string' || !raw.trim()) continue;
+      try {
+        const u = new URL(raw, pageUrl);
+        if (u.protocol === 'https:' && !u.username && !u.password) return u.href;
+      } catch { /* try the other poster field */ }
+    }
+  }
+
   function pageOf(cursor) {
     const n = parseInt(cursor || '1', 10);
     return Number.isFinite(n) && n > 0 ? n : 1;
@@ -212,13 +234,17 @@ export default function (hg) {
       async getDetail(params, ctx) {
         const id = params && params.id;
         if (!id) fail('INVALID_ARGUMENT', '缺少作品 ID');
-        const html = await fetchHtml(absUrl(id), ctx);
+        const pageUrl = workURL(id);
+        const html = await fetchHtml(pageUrl, ctx);
         const doc = hg.html.parse(html);
+        const settings = extractJsonObject(html, 'xplayerSettings');
+        const cover = detailPoster(doc, settings, pageUrl);
         const titleEl = doc.first('h1') || doc.first('.with-player-container h1');
         const title = titleEl ? titleEl.text().trim() : String(id);
         return {
           id: pathId(id),
           title,
+          ...(cover ? { cover } : {}),
           type: 'movie',
           playlists: [{
             id: 'main',
@@ -231,7 +257,8 @@ export default function (hg) {
       async resolvePlayback(params, ctx) {
         const episodeId = params && params.episodeId;
         if (!episodeId) fail('INVALID_ARGUMENT', '缺少分集 ID');
-        const pageUrl = absUrl(episodeId);
+        const pageUrl = workURL(episodeId);
+        if (workURL(params.mediaId) !== pageUrl) fail('INVALID_ARGUMENT', '分集不属于所选作品');
         const html = await fetchHtml(pageUrl, ctx);
         const settings = extractJsonObject(html, 'xplayerSettings');
         const sources = (settings && settings.sources) || {};
@@ -245,7 +272,6 @@ export default function (hg) {
             streams.push({ url: cands[i], kind: 'media', format: 'hls', label: i === 0 ? '自动' : '自动（备用）', headers: { 'User-Agent': UA, Referer: pageUrl + '/' } });
           }
         }
-        if (!streams.length && (!Array.isArray(h264) || !h264.length)) fail('UPSTREAM_CHANGED', '未解析到播放地址');
         for (let i = 0; Array.isArray(h264) && i < h264.length && streams.length < 16; i++) {
           if (!h264[i] || !h264[i].url) continue;
           const url = xhDecodeUrl(h264[i].url);
@@ -260,7 +286,15 @@ export default function (hg) {
             headers: { 'User-Agent': UA, Referer: pageUrl + '/' },
           });
         }
-        if (!streams.length) fail('UPSTREAM_CHANGED', '未解析到播放地址（解密失败）');
+        if (!streams.length) {
+          // 站点新格式不是可直接播放的 URL。仅把已确认的本站作品页交给宿主外部打开。
+          const opaque = value => typeof value === 'string' && /^[A-Za-z0-9_-]{32,}={0,2}$/.test(value);
+          const entries = [hls, ...(Array.isArray(h264) ? h264 : [])];
+          if (settings?.videoInfo && entries.some(e => e && (opaque(e.url) || opaque(e.fallback)))) {
+            return { streams: [{ kind: 'external', url: pageUrl, label: '原站网页播放器' }] };
+          }
+          fail('UPSTREAM_CHANGED', '未取得可识别的播放源');
+        }
         // HLS 在前，其余 mp4 按清晰度降序
         streams.sort(function (a, b) { return (a.format === 'hls' ? 0 : 1) - (b.format === 'hls' ? 0 : 1) || (b.height || 0) - (a.height || 0); });
         return { streams };

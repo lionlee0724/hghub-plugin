@@ -8,7 +8,7 @@
 export const meta = {
   id: 'meiguo',
   name: '美果',
-  version: '0.1.3',
+  version: '0.1.4',
   protocol: 1,
   description: '美果（shiresm.lol）：MacCMS 页面站，分类、列表、搜索、详情与 m3u8 直连播放。',
   author: 'lionlee0724',
@@ -25,8 +25,8 @@ export const meta = {
 const SITE = 'https://shiresm.lol';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const DETAIL_RE = /\/vod\/detail\/id\/(\d+)\.html/;
-const PLAY_RE = /\/vod\/play\/id\/(\d+)\/sid\/(\d+)\/nid\/(\d+)\.html/;
-const PLAY_RE_ALT = /\/vodplay\/(\d+)-(\d+)-(\d+)\.html/;
+const PLAY_RE = /^(?:\/index\.php)?\/vod\/play\/id\/(\d+)\/sid\/(\d+)\/nid\/(\d+)\.html$/;
+const PLAY_RE_ALT = /^(?:\/index\.php)?\/vodplay\/(\d+)-(\d+)-(\d+)\.html$/;
 
 export default function (hg) {
   function origin() {
@@ -329,29 +329,39 @@ export default function (hg) {
         const desc = descEl ? str(descEl.attr && descEl.tag === 'meta' ? descEl.attr('content') : descEl.text()) : '';
 
         const groups = new Map();
-        for (const a of doc.select('a')) {
-          const href = str(a.attr('href'));
-          let m = href.match(PLAY_RE);
-          let prefix = 'p:';
-          if (!m) {
-            m = href.match(PLAY_RE_ALT);
-            prefix = 'v:';
-            if (!m) continue;
+        const baseUrl = new URL(origin());
+        for (const a of doc.select('a[href]')) {
+          let link;
+          try { link = new URL(a.attr('href'), baseUrl); } catch { continue; }
+          if (!/^https?:$/.test(link.protocol) || link.host !== baseUrl.host || link.username || link.password) continue;
+          const primary = link.pathname.match(PLAY_RE);
+          const m = primary || link.pathname.match(PLAY_RE_ALT);
+          if (!m || m[1] !== id) continue;
+          const sid = m[2], nid = m[3];
+          if (!groups.has(sid)) groups.set(sid, new Map());
+          const line = groups.get(sid);
+          const label = str(a.text()).replace(/\s+/g, ' ');
+          // 同一集的“立即播放”按钮和剧集目录可能同时存在。保留首次的稳定 ID，采用目录中的集名。
+          const rank = !label || /^(?:(?:立即|在线|点击|开始)?(?:播放|观看)|点播|play(?: now)?)$/i.test(label) ? 0
+            : /^(?:第\s*)?\d+(?:\.\d+)?(?:\s*[集话期])?$/.test(label) ? 2 : 1;
+          const old = line.get(nid);
+          if (old) {
+            if (rank > old.rank) { old.label = label; old.rank = rank; }
+            continue;
           }
-          const sid = m[2];
-          if (!groups.has(sid)) groups.set(sid, []);
-          const label = str(a.text()).replace(/\s+/g, ' ') || ('第 ' + m[3] + ' 集');
-          groups.get(sid).push({
-            id: prefix + m[1] + '-' + m[2] + '-' + m[3],
-            index: groups.get(sid).length + 1,
-            episodeNumber: num(m[3]) || groups.get(sid).length + 1,
-            label,
-          });
+          line.set(nid, { id: (primary ? 'p:' : 'v:') + id + '-' + sid + '-' + nid,
+            episodeNumber: num(nid), label: rank ? label : ('第 ' + nid + ' 集'), rank });
         }
-        if (!groups.size) fail('UPSTREAM_CHANGED', '未解析到分集');
+        if (!groups.size) fail('UPSTREAM_CHANGED', '未解析到当前作品的分集');
         const playlists = [];
         const rows = [];
-        for (const [sid, episodes] of groups) rows.push({ sid, episodes });
+        for (const [sid, line] of groups) {
+          const episodes = Array.from(line.values(), (e, i) => ({
+            id: e.id, index: i + 1, episodeNumber: e.episodeNumber, label: e.label,
+          }));
+          rows.push({ sid, episodes });
+        }
+
         // 集数多的线路（完整片源）排前面：只有 1 集的小线路常见于预告或已失效的旧源
         rows.sort((a, b) => b.episodes.length - a.episodes.length);
         rows.forEach((row, i) => {
@@ -372,7 +382,10 @@ export default function (hg) {
         const alt = episodeId.startsWith('v:');
         const raw = alt ? episodeId.slice(2) : episodeId.replace(/^p:/, '');
         const m = raw.match(/^(\d+)-(\d+)-(\d+)$/);
-        if (!m) fail('INVALID_ARGUMENT', '分集 ID 无效');
+        if (!m || m[1] !== str(params.mediaId) ||
+            (params.playlistId != null && String(params.playlistId) !== m[2])) {
+          fail('INVALID_ARGUMENT', '分集与所选作品或线路不匹配');
+        }
         const path = alt
           ? '/vodplay/' + m[1] + '-' + m[2] + '-' + m[3] + '.html'
           : '/index.php/vod/play/id/' + m[1] + '/sid/' + m[2] + '/nid/' + m[3] + '.html';
