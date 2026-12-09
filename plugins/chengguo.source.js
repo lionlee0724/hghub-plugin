@@ -1,7 +1,7 @@
 export const meta = {
   id: 'chengguo.source',
   name: '橙果短剧',
-  version: '1.0.3',
+  version: '1.0.4',
   protocol: 1,
   kind: 'source',
   description: '橙果短剧（chengguodj.com）：首页分区、五个频道分页、搜索、详情与 HLS 直连；接口走 AES+签名，插件内自解。',
@@ -12,7 +12,6 @@ export const meta = {
 
 const SITE = 'https://chengguodj.com';
 const API = 'https://api2.chengguodj.com';
-const PLAIN_PIC_HOST = 'imgpublic.ycomesc.live';
 
 // 站点运行时下发的默认值（bundle 内的 fallback）
 const CRYPT_KEY = '2acf7e91e9864673';
@@ -37,13 +36,25 @@ const pageNo = cursor => {
   return Number.isInteger(n) && n > 0 ? n : 1;
 };
 
-const CRYPT_PIC_HOSTS = /(?:gyezbp\.cn|mmgbaa\.cn|chengguopic\.|cglive\.)/i;
+// ??????????????? API ??????????
+const COVER_TRANSFORM = {
+  type: 'aes-cbc',
+  key: 'ZjVkOTY1ZGY3NTMzNjI3MA==',
+  iv: 'OTdiNjAzOTRhYmMyZmJlMQ==',
+  padding: 'pkcs7',
+};
+const LEGACY_ENCRYPTED_PIC = /(?:^|\.)(?:gyezbp\.cn|mmgbaa\.cn)$|(?:^|\.)(?:chengguopic|cglive)\./i;
 
-function plainPic(url) {
-  const raw = norm(url);
-  if (!/^https?:\/\//i.test(raw)) return '';
-  // 加密图床只吐 AES 密文，换成同路径的明文图床
-  return CRYPT_PIC_HOSTS.test(raw) ? raw.replace(/^https?:\/\/[^/]+/i, `https://${PLAIN_PIC_HOST}`) : raw;
+function coverURL(input) {
+  const raw = norm(input).trim();
+  if (!raw) return null;
+  try {
+    const url = new URL(raw, SITE + '/');
+    if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password) return null;
+    return url;
+  } catch {
+    return null;
+  }
 }
 
 export default hg => {
@@ -140,13 +151,17 @@ export default hg => {
 
   function coverOf(row) {
     const cover = row && row.cover;
-    const url = typeof cover === 'string' ? cover : (cover && cover.url) || '';
-    const fallback = typeof cover === 'string' ? row.cover_fallback_url : cover && cover.fallback_url;
-    const plain = plainPic(url);
-    if (plain) return plain;
-    const fb = norm(fallback);
-    if (!fb) return '';
-    return /^https?:\/\//i.test(fb) ? fb : `${SITE}${fb.charAt(0) === '/' ? '' : '/'}${fb}`;
+    const obj = cover && typeof cover === 'object' ? cover : null;
+    const url = coverURL(obj ? obj.url : cover);
+    if (!url) {
+      const fallback = coverURL(obj && obj.fallback_url) || coverURL(row && row.cover_fallback_url);
+      return fallback ? fallback.href : '';
+    }
+    // ???????????????????????????????
+    if (url.origin === SITE && url.pathname.startsWith('/_img/')) return url.href;
+    const marked = obj && typeof obj.encrypted === 'boolean' ? obj.encrypted : row && row.cover_encrypted;
+    const encrypted = typeof marked === 'boolean' ? marked : LEGACY_ENCRYPTED_PIC.test(url.hostname);
+    return encrypted ? { url: url.href, transform: { ...COVER_TRANSFORM } } : url.href;
   }
 
   function itemOf(row) {
