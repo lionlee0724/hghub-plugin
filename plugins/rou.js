@@ -1,7 +1,7 @@
 export const meta = {
   id: 'rou',
   name: 'Rou Video',
-  version: '1.0.3',
+  version: '1.0.4',
   protocol: 1,
   description: 'Rou Video（肉視頻 rou.video）：分类（主分类/题材）、排序、搜索、首页与详情播放。播放清单与 TS 分片被包在 PNG 自定义块 roUd 里，由插件 transformResource 解包（bit0=1 时 zlib 解压，纯 JS inflate；实测分片均为未压缩直接截取）。',
   author: 'community',
@@ -28,6 +28,22 @@ const FALLBACK_CATS = [
   { id: '自拍流出', label: '自拍流出' }, { id: '國產AV', label: '國產AV' }, { id: '探花', label: '探花' },
   { id: '日本', label: '日本' }, { id: '麻豆傳媒', label: '麻豆傳媒' }, { id: 'OnlyFans', label: 'OnlyFans' },
 ];
+
+function clockBadge(seconds) {
+  if (!Number.isSafeInteger(seconds) || seconds <= 0) return '';
+  const h = Math.floor(seconds / 3600);
+  if (h > 99) return seconds <= 9999999 ? seconds + '秒' : '';
+  const mm = String(Math.floor(seconds / 60) % 60).padStart(2, '0');
+  return (h ? h + ':' : '') + mm + ':' + String(seconds % 60).padStart(2, '0');
+}
+
+function setCardBadge(item, label) {
+  if (!label) return;
+  if (item.badge && item.badge !== label && !(item.tags || []).includes(item.badge)) {
+    item.tags = [item.badge].concat(item.tags || []).slice(0, 20);
+  }
+  item.badge = label;
+}
 
 export default function (hg) {
   function fail(code, message, extra) { throw new hg.PluginError(code, message, extra); }
@@ -96,6 +112,7 @@ export default function (hg) {
       if (views != null) item.stats = { plays: views };
       const q = text.match(/(\d{3,4})\s*P/);
       if (q) item.badge = q[1] + 'P';
+      setCardBadge(item, clockBadge(item.durationSec));
       out.push(item);
     }
     return out;

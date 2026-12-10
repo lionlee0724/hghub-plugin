@@ -1,7 +1,7 @@
 export const meta = {
   id: 'huangguo.source',
   name: '黄果短剧',
-  version: '1.0.5',
+  version: '1.0.6',
   protocol: 1,
   description: '黄果短剧：首页与分类按网站的黄果原创、精选推荐、最近上新、热播短剧、专题推荐排列；支持原创子分类与专题作品、搜索、详情和 HLS 播放，保留 AES 封面与分集缩略图。',
   author: 'community',
@@ -51,6 +51,35 @@ const HOME_SECTIONS = [
   { id: 'rank:hot', label: '热播短剧' },
   { id: 'topics', label: '专题推荐' },
 ];
+
+function cardCount(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+$/.test(value.trim()))) return 0;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+
+function countBadge(prefix, n) {
+  if (!n) return '';
+  const full = prefix + ' ' + n + ' 集';
+  const compact = prefix + n + '集';
+  return full.length <= 8 ? full : compact.length <= 8 ? compact : '';
+}
+
+function clockBadge(seconds) {
+  if (!Number.isSafeInteger(seconds) || seconds <= 0) return '';
+  const h = Math.floor(seconds / 3600);
+  if (h > 99) return seconds <= 9999999 ? seconds + '秒' : '';
+  const mm = String(Math.floor(seconds / 60) % 60).padStart(2, '0');
+  return (h ? h + ':' : '') + mm + ':' + String(seconds % 60).padStart(2, '0');
+}
+
+function setCardBadge(item, label) {
+  if (!label) return;
+  if (item.badge && item.badge !== label && !(item.tags || []).includes(item.badge)) {
+    item.tags = [item.badge].concat(item.tags || []).slice(0, 20);
+  }
+  item.badge = label;
+}
 
 export default function (hg) {
   let imageCrypto = null;
@@ -427,10 +456,10 @@ export default function (hg) {
     if (raw.is_finished === true) item.status = 'finished';
     else if (raw.is_finished === false) item.status = 'ongoing';
 
-    const episodeCount = num(raw.episode_count);
+    const episodeCount = cardCount(raw.episode_count);
     if (episodeCount != null && episodeCount > 0) item.episodeCount = episodeCount;
-    const totalEpisodes = num(raw.total_episodes);
-    if (totalEpisodes != null && totalEpisodes > 0) item.totalEpisodes = totalEpisodes;
+    const totalEpisodes = cardCount(raw.total_episodes);
+    if (totalEpisodes && totalEpisodes >= episodeCount) item.totalEpisodes = totalEpisodes;
 
     const duration = num(raw.duration);
     if (duration != null && duration > 0) item.durationSec = duration;
@@ -472,6 +501,11 @@ export default function (hg) {
     if (raw.is_original === 1 || raw.is_original === true) item.badge = '原创';
     else if (raw.is_hot === 1 || raw.is_hot === true) item.badge = '热播';
     else if (num(raw.rank) != null && num(raw.rank) > 0) item.badge = '#' + num(raw.rank);
+
+    const total = item.totalEpisodes || (item.status === 'finished' ? episodeCount : 0);
+    if (total > 1) setCardBadge(item, countBadge('共', total));
+    else if (total === 1) setCardBadge(item, clockBadge(item.durationSec));
+    else if (episodeCount) setCardBadge(item, countBadge('更至', episodeCount));
 
     return item;
   }
@@ -562,11 +596,11 @@ export default function (hg) {
       const score = parseFloat(nodeText(card, '.hg-drama-card__score'));
       if (Number.isFinite(score)) raw.score = score;
       const episode = nodeText(card, '.hg-drama-card__episode');
-      const count = episode.match(/(\d+)集/);
-      if (count) raw.episode_count = Number(count[1]);
-      if (episode.indexOf('全') === 0 && count) {
-        raw.is_finished = true;
-        raw.total_episodes = Number(count[1]);
+      const count = /^(全|共|更新至|更至)\s*([1-9]\d{0,4})\s*集$/.exec(episode);
+      if (count) {
+        if (count[1] !== '共') raw.episode_count = Number(count[2]);
+        if (count[1] === '全' || count[1] === '共') raw.total_episodes = Number(count[2]);
+        if (count[1] !== '共') raw.is_finished = count[1] === '全';
       }
       const badges = nodeText(card, '.hg-drama-card__badges');
       if (badges.indexOf('原创') >= 0) raw.is_original = 1;

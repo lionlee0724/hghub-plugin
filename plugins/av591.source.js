@@ -1,7 +1,7 @@
 export const meta = {
   id: 'av591.source',
   name: '591AV',
-  version: '1.0.1',
+  version: '1.0.2',
   protocol: 1,
   kind: 'source',
   description: '591AV / PPP.Porn（591av.ws）：首页五个分区、三十三个分类的 from 翻页、搜索、详情与 HLS 直链；取流带 Referer，并按地址里的时间戳声明有效期。',
@@ -69,6 +69,21 @@ const pageNo = cursor => {
   return Number.isInteger(n) && n > 0 ? n : 1;
 };
 
+function durationSec(text) {
+  const m = /^(\d{1,3}):([0-5]\d)(?::([0-5]\d))?$/.exec(String(text || '').trim());
+  if (!m) return undefined;
+  return m[3] === undefined ? Number(m[1]) * 60 + Number(m[2])
+    : Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+}
+
+function clockBadge(seconds) {
+  if (!Number.isSafeInteger(seconds) || seconds <= 0) return '';
+  const h = Math.floor(seconds / 3600);
+  if (h > 99) return seconds <= 9999999 ? seconds + '秒' : '';
+  const mm = String(Math.floor(seconds / 60) % 60).padStart(2, '0');
+  return (h ? h + ':' : '') + mm + ':' + String(seconds % 60).padStart(2, '0');
+}
+
 export default hg => {
   async function fetchText(path, ctx, ttl, extraHeaders) {
     const url = path.startsWith('http') ? path : `${SITE}${path}`;
@@ -121,6 +136,9 @@ export default hg => {
       const card = { id: m[1], title, type: 'movie' };
       const cover = coverOf(img && (img.attr('data-src') || img.attr('src')));
       if (cover && !/placeholder/i.test(cover)) card.cover = cover;
+      const time = item.first('.card-video__duration');
+      const sec = time && durationSec(time.text());
+      if (sec) { card.durationSec = sec; card.badge = clockBadge(sec); }
       out.push(card);
     }
     return out;

@@ -8,7 +8,7 @@
 export const meta = {
   id: 'miguo',
   name: '米果',
-  version: '0.1.6',
+  version: '0.1.7',
   settings: [{ key: 'playlistGroup', type: 'number', label: '线路组（每组 20 条，默认第 1 组）', default: 1, min: 1 }],
   protocol: 1,
   description: '米果（dmxq40.com）：MacCMS 页面站，分类、列表、搜索、详情与 m3u8 直连播放。',
@@ -29,6 +29,38 @@ const DETAIL_RE = /\/voddetail\/(\d+)\.html/;
 const DETAIL_RE_ALT = /\/vod\/detail\/id\/(\d+)\.html/;
 const PLAY_RE = /^(?:\/index\.php)?\/vod\/play\/id\/(\d+)\/sid\/(\d+)\/nid\/(\d+)\.html$/;
 const PLAY_RE_ALT = /^(?:\/index\.php)?\/vodplay\/(\d+)-(\d+)-(\d+)\.html$/;
+
+function cardCount(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+$/.test(value.trim()))) return 0;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+
+function countBadge(prefix, n) {
+  if (!n) return '';
+  const full = prefix + ' ' + n + ' 集';
+  const compact = prefix + n + '集';
+  return full.length <= 8 ? full : compact.length <= 8 ? compact : '';
+}
+
+function cardProgress(row) {
+  const s = String(row.vod_remarks || '').trim();
+  const full = /^(?:全|共)\s*([1-9]\d{0,4})\s*集$/.exec(s)
+    || /^(?:第\s*)?([1-9]\d{0,4})\s*集\s*(?:全|已完结|完结)$/.exec(s);
+  if (full) return { total: Number(full[1]) };
+  const progress = /^(?:更新至|更新到|更至|已更新)\s*(?:第\s*)?([1-9]\d{0,4})\s*集$/.exec(s);
+  if (progress) return { progress: Number(progress[1]) };
+  const latest = /^第\s*([1-9]\d{0,4})\s*集$/.exec(s);
+  if (latest) return { latest: Number(latest[1]) };
+  return {};
+}
+
+function cardTotal(row) {
+  const f = cardProgress(row), total = cardCount(row.vod_total);
+  if (f.total) return f.total;
+  if (f.latest && total >= f.latest) return total;
+  return 0;
+}
 
 export default function (hg) {
   function origin() {
@@ -165,6 +197,9 @@ export default function (hg) {
     if (cover) item.cover = cover;
     const remark = str(row.vod_remarks);
     if (remark) item.badge = remark.slice(0, 8);
+    const total = cardTotal(row), progress = cardProgress(row);
+    if (total > 1) { item.type = 'series'; item.totalEpisodes = total; item.badge = countBadge('共', total); }
+    else if (progress > 1) { item.type = 'series'; item.episodeCount = progress; item.badge = countBadge('更至', progress); }
     const pub = num(row.vod_time);
     if (pub) item.publishedAt = pub > 1e12 ? pub : pub * 1000;
     return item;
@@ -202,7 +237,10 @@ export default function (hg) {
       const title = str(a.attr('title')) || str(img.attr('alt')) || str(a.text());
       if (!title) continue;
       seen.add(m[1]);
-      rows.push({ vod_id: m[1], vod_name: title, vod_pic: img.attr('data-original') || img.attr('data-src') || img.attr('src') });
+      const note = a.first('.module-item-note');
+      rows.push({ vod_id: m[1], vod_name: title,
+        vod_pic: img.attr('data-original') || img.attr('data-src') || img.attr('src'),
+        ...(note ? { vod_remarks: str(note.text()) } : {}) });
     }
     return itemsOf(rows);
   }

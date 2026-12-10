@@ -12,7 +12,7 @@
 export const meta = {
   id: 'gscenes',
   name: '基色短剧',
-  version: '0.1.1',
+  version: '0.1.2',
   protocol: 1,
   description: '基色短剧 GScenes（x4bny.cc）：BL / 真人 / AI 成人短剧，分类、搜索、详情与 HLS 播放。VIP 作品按协议返回 CONTENT_LOCKED。',
   author: 'lionlee0724',
@@ -36,6 +36,27 @@ const HOME_SECTIONS = [
   { id: 'purchased', title: '最多购买', type: 'gm' },
   { id: 'limited', title: '限时免费', type: 'xm' },
 ];
+
+function cardCount(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+$/.test(value.trim()))) return 0;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+
+function countBadge(prefix, n) {
+  if (!n) return '';
+  const full = prefix + ' ' + n + ' 集';
+  const compact = prefix + n + '集';
+  return full.length <= 8 ? full : compact.length <= 8 ? compact : '';
+}
+
+function setCardBadge(item, label) {
+  if (!label) return;
+  if (item.badge && item.badge !== label && !(item.tags || []).includes(item.badge)) {
+    item.tags = [item.badge].concat(item.tags || []).slice(0, 20);
+  }
+  item.badge = label;
+}
 
 export default function (hg) {
   function origin() {
@@ -110,8 +131,10 @@ export default function (hg) {
     if (!work || !work.id || !work.title) return null;
     const item = { id: work.id, title: work.title, type: work.total_episodes > 1 ? 'series' : 'movie' };
     if (work.cover_url) item.cover = work.cover_url;
-    const badge = work.access_mode === 'paid' ? 'VIP' : (work.total_episodes > 1 ? work.total_episodes + ' 集' : '');
-    if (badge) item.badge = badge;
+    if (work.access_mode === 'paid') item.badge = 'VIP';
+    const total = cardCount(work.total_episodes);
+    if (total) item.totalEpisodes = total;
+    if (total > 1) setCardBadge(item, countBadge('共', total));
     if (work.year) item.publishedAt = new Date(String(work.year) + '-01-01T00:00:00Z').getTime();
     return item;
   }

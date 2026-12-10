@@ -1,7 +1,7 @@
 export const meta = {
   id: 'haose',
   name: '好色TV',
-  version: '1.0.3',
+  version: '1.0.4',
   protocol: 1,
   description: '好色TV（boot.pirvmpmir.cc）：成人视频、好色短剧、好色黑料（图文帖内嵌视频）、精选分类与搜索。播放走站点 playback 接口，封面为 AES-CBC 加密图。',
   author: 'community',
@@ -24,6 +24,36 @@ const IMG_IV_B64 = 'OTdiNjAzOTRhYmMyZmJlMQ==';
 
 // 精选标签（/tag/ 页只有一部分，内置常用的；运行时再从 /tag/ 页补充）
 const SORTS = [{ id: 'new', label: '最新' }, { id: 'hot', label: '最热' }];
+
+function durationSec(text) {
+  const m = /^(\d{1,3}):([0-5]\d)(?::([0-5]\d))?$/.exec(String(text || '').trim());
+  if (!m) return undefined;
+  return m[3] === undefined ? Number(m[1]) * 60 + Number(m[2])
+    : Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+}
+
+function clockBadge(seconds) {
+  if (!Number.isSafeInteger(seconds) || seconds <= 0) return '';
+  const h = Math.floor(seconds / 3600);
+  if (h > 99) return seconds <= 9999999 ? seconds + '秒' : '';
+  const mm = String(Math.floor(seconds / 60) % 60).padStart(2, '0');
+  return (h ? h + ':' : '') + mm + ':' + String(seconds % 60).padStart(2, '0');
+}
+
+function countBadge(prefix, n) {
+  if (!n) return '';
+  const full = prefix + ' ' + n + ' 集';
+  const compact = prefix + n + '集';
+  return full.length <= 8 ? full : compact.length <= 8 ? compact : '';
+}
+
+function setCardBadge(item, label) {
+  if (!label) return;
+  if (item.badge && item.badge !== label && !(item.tags || []).includes(item.badge)) {
+    item.tags = [item.badge].concat(item.tags || []).slice(0, 20);
+  }
+  item.badge = label;
+}
 
 export default function (hg) {
   function origin() {
@@ -111,10 +141,11 @@ export default function (hg) {
       const cover = img && imgRef(img);
       if (cover) { it.cover = cover; it.backdrop = cover; }
       const tm = c.first('.all-video-card__badge--time') || c.first('.video-card-v2__duration');
-      const d = tm && secs(clean(tm.text()));
+      const d = tm && durationSec(clean(tm.text()));
       if (d) it.durationSec = d;
-      const hd = c.first('.all-video-card__badge--hd');
+      const hd = c.first('.all-video-card__badge--hd') || c.first('.video-card-v2__hd');
       if (hd) it.badge = clean(hd.text()).slice(0, 8);
+      setCardBadge(it, clockBadge(d));
       out.push(it);
     }
     return out;
@@ -133,11 +164,18 @@ export default function (hg) {
       const img = a.first('img');
       const cover = img && imgRef(img);
       if (cover) it.cover = cover;
-      const eps = a.first('.drama-card__eps');
-      const em = eps && clean(eps.text()).match(/(\d+)/);
-      if (em) it.episodeCount = Number(em[1]);
+      const eps = a.first('.drama-card__eps') || a.first('.home-drama-card__episodes');
+      const em = eps && /^(已更新|更新至|更至|全|共)\s*([1-9]\d{0,4})\s*集$/.exec(clean(eps.text()));
       const st = a.first('.drama-card__state');
-      if (st) it.badge = clean(st.text()).slice(0, 8);
+      const state = st ? clean(st.text()) : '';
+      if (state) it.badge = state.slice(0, 8);
+      if (em) {
+        const n = Number(em[2]);
+        const complete = /^(全|共)$/.test(em[1]) || /^(已)?完[结結]$/.test(state);
+        if (complete) it.totalEpisodes = n;
+        if (!/^(全|共)$/.test(em[1])) it.episodeCount = n;
+        if (!complete || n > 1) setCardBadge(it, countBadge(complete ? '共' : '更至', n));
+      }
       const p = a.first('p');
       if (p) { const d = clean(p.text()); if (d) it.description = d.slice(0, 200); }
       out.push(it);

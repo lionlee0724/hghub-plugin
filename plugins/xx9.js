@@ -1,7 +1,7 @@
 export const meta = {
   id: 'xx9',
   name: '主播视频',
-  version: '1.0.4',
+  version: '1.0.5',
   protocol: 1,
   description: '主播视频（xx9.com）：点播源。分类、搜索、专题、详情与 HLS 播放。接口为 AES-ECB 加密网关（密钥按时间戳尾数轮换），自动获取 jwtToken 与游客 accessToken；封面为单字节 XOR 加密。',
   author: 'community',
@@ -33,6 +33,22 @@ const SORTS = [
   { id: '3', label: '最热' },
 ];
 const PAGE_SIZE = 20;
+
+function clockBadge(seconds) {
+  if (!Number.isSafeInteger(seconds) || seconds <= 0) return '';
+  const h = Math.floor(seconds / 3600);
+  if (h > 99) return seconds <= 9999999 ? seconds + '秒' : '';
+  const mm = String(Math.floor(seconds / 60) % 60).padStart(2, '0');
+  return (h ? h + ':' : '') + mm + ':' + String(seconds % 60).padStart(2, '0');
+}
+
+function setCardBadge(item, label) {
+  if (!label) return;
+  if (item.badge && item.badge !== label && !(item.tags || []).includes(item.badge)) {
+    item.tags = [item.badge].concat(item.tags || []).slice(0, 20);
+  }
+  item.badge = label;
+}
 
 export default function (hg) {
   let apiBase = null;
@@ -236,6 +252,7 @@ export default function (hg) {
       if (av) item.author.avatar = av;
     }
     if (raw.vodVersion) item.badge = String(raw.vodVersion).slice(0, 8);
+    setCardBadge(item, clockBadge(item.durationSec));
     item.entryEpisodeId = '0';
     return item;
   }

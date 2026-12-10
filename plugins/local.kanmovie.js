@@ -2,9 +2,32 @@ const origin = "https://www.kanmovie.com.cn";
 const fields = { id: /^[\w.-]+~\d+$/, hls: /\.m3u8$/i, video: /\.mp4$/i };
 
 export const meta = {
-  id: "local.kanmovie", name: "西瓜影视", version: "0.1.3", protocol: 1,
+  id: "local.kanmovie", name: "西瓜影视", version: "0.1.4", protocol: 1,
   homepage: "https://www.kanmovie.com.cn/", linkDomains: ["www.kanmovie.com.cn"],
 };
+
+function countBadge(prefix, n) {
+  if (!n) return '';
+  const full = prefix + ' ' + n + ' 集';
+  const compact = prefix + n + '集';
+  return full.length <= 8 ? full : compact.length <= 8 ? compact : '';
+}
+
+function episodeFields(value) {
+  const s = String(value || '').trim();
+  const full = /^(?:全|共)\s*([1-9]\d{0,4})\s*集$/.exec(s)
+    || /^(?:第\s*)?([1-9]\d{0,4})\s*集\s*(?:全|已完结|完结)$/.exec(s);
+  if (full) {
+    const n = Number(full[1]);
+    return n > 1 ? { totalEpisodes: n, badge: countBadge('共', n) } : { totalEpisodes: n };
+  }
+  const progress = /^(?:更新至|更新到|更至|已更新)\s*(?:第\s*)?([1-9]\d{0,4})\s*集$/.exec(s);
+  if (progress) {
+    const n = Number(progress[1]);
+    return { episodeCount: n, badge: countBadge('更至', n) };
+  }
+  return {};
+}
 
 export default function (hg) {
   async function request(url, query, ctx) {
@@ -16,7 +39,7 @@ export default function (hg) {
 
   function item(video, id = video.apiId) {
     const image = video.pic || video.picThumb;
-    return { id, title: video.name,
+    return { id, title: video.name, ...episodeFields(video.remarks),
       cover: /^https?:\/\//.test(image) ? `${origin}/api/image?url=${encodeURIComponent(image)}` : undefined,
       year: Number(video.year) || undefined, description: video.content };
   }

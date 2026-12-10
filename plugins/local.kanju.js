@@ -1,12 +1,35 @@
 // Local development plugin. API shapes verified against kanju.ai on 2026-11-15.
 // Request signing is the public website's client protocol; no account tokens are embedded.
 export const meta = {
-  id: 'local.kanju', name: '看剧AI', version: '0.1.4', protocol: 1,
+  id: 'local.kanju', name: '看剧AI', version: '0.1.5', protocol: 1,
   description: '看剧AI 的公开片库、搜索、详情和播放；播放使用站点游客会话与正常额度。',
   homepage: 'https://kanju.ai/', author: 'Local development',
   timeouts: { read: 30, playback: 60 },
   requires: [{ type: 'api', name: 'crypto.hmac' }],
 };
+
+function countBadge(prefix, n) {
+  if (!n) return '';
+  const full = prefix + ' ' + n + ' 集';
+  const compact = prefix + n + '集';
+  return full.length <= 8 ? full : compact.length <= 8 ? compact : '';
+}
+
+function episodeFields(value) {
+  const s = String(value || '').trim();
+  const full = /^(?:全|共)\s*([1-9]\d{0,4})\s*集$/.exec(s)
+    || /^(?:第\s*)?([1-9]\d{0,4})\s*集\s*(?:全|已完结|完结)$/.exec(s);
+  if (full) {
+    const n = Number(full[1]);
+    return n > 1 ? { totalEpisodes: n, badge: countBadge('共', n) } : { totalEpisodes: n };
+  }
+  const progress = /^(?:更新至|更新到|更至|已更新)\s*(?:第\s*)?([1-9]\d{0,4})\s*集$/.exec(s);
+  if (progress) {
+    const n = Number(progress[1]);
+    return { episodeCount: n, badge: countBadge('更至', n) };
+  }
+  return {};
+}
 
 export default function (hg) {
   const base = 'https://kanju.ai';
@@ -68,7 +91,7 @@ export default function (hg) {
     return response.data;
   }
   const item = row => ({id:row.id,title:row.title,type:({series:'series',movie:'movie',anime:'anime',variety:'variety',short_drama:'short'})[row.content_kind]||'other',
-    cover:row.poster_url,backdrop:row.backdrop_url,year:row.year,description:row.description||row.synopsis,tags:row.genres,remark:row.remarks});
+    cover:row.poster_url,backdrop:row.backdrop_url,year:row.year,description:row.description||row.synopsis,tags:row.genres,remark:row.remarks,...episodeFields(row.remarks)});
   async function browse(query,ctx) {
     const data=await api('/v1/browse/catalog',query,ctx);
     if(!Array.isArray(data.cards)) fail('站点片库结构已变化');

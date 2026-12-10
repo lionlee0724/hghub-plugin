@@ -1,7 +1,7 @@
 export const meta = {
   id: 'huangguoac',
   name: '黄果漫剧',
-  version: '0.1.3',
+  version: '0.1.4',
   protocol: 1,
   kind: 'source',
   description: '黄果漫剧：原创漫剧、里番动漫、成人短剧三个视频栏目；按站点实际首页与分类获取作品，支持分集 HLS 播放、AES 封面与分集缩略图。huangguoac.net 为地址发布页。',
@@ -12,6 +12,13 @@ export const meta = {
   },
   timeouts: { read: 25, playback: 30 },
 };
+
+function countBadge(prefix, n) {
+  if (!n) return '';
+  const full = prefix + ' ' + n + ' 集';
+  const compact = prefix + n + '集';
+  return full.length <= 8 ? full : compact.length <= 8 ? compact : '';
+}
 
 export default function (hg) {
   // huangguoac.com 常被 TLS 重置；huangguoac.net 只是地址发布页，不给内容。
@@ -145,8 +152,17 @@ export default function (hg) {
     while ((m = re.exec(html))) {
       if (seen.has(m[1])) continue;
       seen.add(m[1]);
+      const end = html.indexOf('</a>', re.lastIndex);
+      const own = end < 0 ? '' : html.slice(re.lastIndex, end).split(/<a\b/i, 1)[0];
+      const note = /class="hg-comic-feed-card__episode"[^>]*>\s*(全|共|更新至|更至)\s*([1-9]\d{0,4})\s*集\s*</.exec(own);
+      const fields = {};
+      if (note) {
+        const n = Number(note[2]), full = note[1] === '全' || note[1] === '共';
+        fields[full ? 'totalEpisodes' : 'episodeCount'] = n;
+        if (!full || n > 1) fields.badge = countBadge(full ? '共' : '更至', n);
+      }
       out.push({
-        id: m[1],
+        ...fields, id: m[1],
         title: String(m[3] || '').replace(/\s+/g, ' ').trim(),
         cover: imgRef(m[2]),
       });

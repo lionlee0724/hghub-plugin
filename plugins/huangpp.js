@@ -1,7 +1,7 @@
 export const meta = {
   id: 'huangpp',
   name: '黄泡泡',
-  version: '0.2.1',
+  version: '0.2.2',
   protocol: 1,
   kind: 'source',
   description: '黄泡泡（huangpaopao.club）：二次元里番/同人/3D 动画。游客即可拿到每部作品完整的 HLS 播放地址（站点自行签发 CDN 票据），不需要登录、不消耗金币；合集型作品按站点的 collectionMembers 还原全部集数。首页分区、分类翻页、关键词搜索齐备。注意：短剧（/drama/）第 2 集起要金币，插件只收影集。',
@@ -12,6 +12,13 @@ export const meta = {
   },
   timeouts: { read: 25, playback: 30 },
 };
+
+function countBadge(prefix, n) {
+  if (!n) return '';
+  const full = prefix + ' ' + n + ' 集';
+  const compact = prefix + n + '集';
+  return full.length <= 8 ? full : compact.length <= 8 ? compact : '';
+}
 
 export default function (hg) {
   // 内容站在 huangpaopao.club；huangpp.com 与 huangpp1/2/3.com 已改成导航/品牌页，全部内容路径 404。
@@ -150,7 +157,16 @@ export default function (hg) {
       const tail = flat.slice(m.index, m.index + 900);
       const cover = coverOf(flat, tail, m[2]);
       seen.add(id);
-      out.push({ id, title: trimLabel(m[2]), cover: imgRef(cover) });
+      const item = { id, title: trimLabel(m[2]), cover: imgRef(cover) };
+      const own = flat.slice(re.lastIndex, re.lastIndex + 1800)
+        .split(/"className":"hpp-series-card-(?:body|link)"|"href":"\/series\/watch\/|\n[\da-f]+:/, 1)[0];
+      const note = /"className":"hpp-series-card-duration","children":"(全|共|更新至|更至)\s*([1-9]\d{0,4})\s*集"/.exec(own);
+      if (note) {
+        const n = Number(note[2]), full = note[1] === '全' || note[1] === '共';
+        item[full ? 'totalEpisodes' : 'episodeCount'] = n;
+        if (!full || n > 1) item.badge = countBadge(full ? '共' : '更至', n);
+      }
+      out.push(item);
     }
     return out;
   }

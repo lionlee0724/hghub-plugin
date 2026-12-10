@@ -1,7 +1,7 @@
 export const meta = {
   id: 'ck69.source',
   name: '黄色仓库',
-  version: '1.0.0',
+  version: '1.0.1',
   protocol: 1,
   kind: 'source',
   description: '黄色仓库（69ck1）数据源：首页分区、五个分类、搜索、详情与 m3u8 直连。',
@@ -27,9 +27,10 @@ const pageNo = cursor => {
 };
 
 function durationSec(text) {
-  const parts = norm(text).trim().split(':').map(Number);
-  if (parts.length < 2 || parts.some(n => !Number.isFinite(n))) return undefined;
-  return parts.reduce((acc, n) => acc * 60 + n, 0);
+  const m = /^(\d{1,3}):([0-5]\d)(?::([0-5]\d))?$/.exec(String(text || '').trim());
+  if (!m) return undefined;
+  return m[3] === undefined ? Number(m[1]) * 60 + Number(m[2])
+    : Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
 }
 
 const PLAY_RE = /\/vod\/play\/id\/(\d+)\/sid\/(\d+)\/nid\/(\d+)/;
@@ -52,7 +53,7 @@ function cardsOf(root) {
     const box = anchor.parent();
     const dur = box && box.first('span.pic-text');
     const sec = dur && durationSec(dur.text());
-    if (sec) item.durationSec = sec;
+    if (sec) { item.durationSec = sec; item.badge = clockBadge(sec); }
     push(item);
   }
 
@@ -64,6 +65,14 @@ function cardsOf(root) {
     }
   }
   return out;
+}
+
+function clockBadge(seconds) {
+  if (!Number.isSafeInteger(seconds) || seconds <= 0) return '';
+  const h = Math.floor(seconds / 3600);
+  if (h > 99) return seconds <= 9999999 ? seconds + '秒' : '';
+  const mm = String(Math.floor(seconds / 60) % 60).padStart(2, '0');
+  return (h ? h + ':' : '') + mm + ':' + String(seconds % 60).padStart(2, '0');
 }
 
 export default hg => {

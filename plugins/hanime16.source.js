@@ -1,7 +1,7 @@
 export const meta = {
   id: 'hanime16.source',
   name: 'H動漫 hanime16',
-  version: '1.0.2',
+  version: '1.0.3',
   protocol: 1,
   kind: 'source',
   description: 'hanime16 数据源：首页分区、类型与排序、搜索、详情，直连 1080P/720P/480P。',
@@ -25,9 +25,10 @@ const pageNo = cursor => {
 };
 
 function durationSec(text) {
-  const parts = norm(text).trim().split(':').map(Number);
-  if (parts.length < 2 || parts.some(n => !Number.isFinite(n))) return undefined;
-  return parts.reduce((acc, n) => acc * 60 + n, 0);
+  const m = /^(\d{1,3}):([0-5]\d)(?::([0-5]\d))?$/.exec(String(text || '').trim());
+  if (!m) return undefined;
+  return m[3] === undefined ? Number(m[1]) * 60 + Number(m[2])
+    : Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
 }
 
 function cardsOf(root) {
@@ -53,7 +54,7 @@ function cardsOf(root) {
     const cover = norm(img && (img.attr('src') || img.attr('data-src')));
     if (cover) item.cover = cover;
     const sec = durationSec(norm(node.first('div.duration') && node.first('div.duration').text()));
-    if (sec) item.durationSec = sec;
+    if (sec) { item.durationSec = sec; item.badge = clockBadge(sec); }
     push(item);
   }
 
@@ -78,6 +79,14 @@ function cardsOf(root) {
 
 function hasNext(doc, nextPage) {
   return doc.select('a[href*="page=' + nextPage + '"]').length > 0;
+}
+
+function clockBadge(seconds) {
+  if (!Number.isSafeInteger(seconds) || seconds <= 0) return '';
+  const h = Math.floor(seconds / 3600);
+  if (h > 99) return seconds <= 9999999 ? seconds + '秒' : '';
+  const mm = String(Math.floor(seconds / 60) % 60).padStart(2, '0');
+  return (h ? h + ':' : '') + mm + ':' + String(seconds % 60).padStart(2, '0');
 }
 
 export default hg => {

@@ -1,7 +1,7 @@
 export const meta = {
   id: 'tangxin.vlog',
   name: '糖心Vlog',
-  version: '1.0.3',
+  version: '1.0.4',
   protocol: 1,
   kind: 'source',
   description: '糖心Vlog 站点数据源：首页分区、演员与标签、全量索引搜索、m3u8 直连播放。',
@@ -23,9 +23,10 @@ const fold = s => norm(s).normalize('NFKC').toLowerCase();
 const tokens = s => fold(s).split(/\s+/).filter(Boolean);
 
 function durationSec(text) {
-  const parts = norm(text).split(':').map(Number);
-  if (parts.length < 2 || parts.some(n => !Number.isFinite(n))) return undefined;
-  return parts.reduce((acc, n) => acc * 60 + n, 0);
+  const m = /^(\d{1,3}):([0-5]\d)(?::([0-5]\d))?$/.exec(String(text || '').trim());
+  if (!m) return undefined;
+  return m[3] === undefined ? Number(m[1]) * 60 + Number(m[2])
+    : Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
 }
 
 function coverOf(id) {
@@ -38,7 +39,7 @@ function toItem(row) {
   if (norm(description)) item.description = norm(description);
   if (Array.isArray(tags) && tags.length) item.tags = tags.map(norm).filter(Boolean);
   const sec = durationSec(duration);
-  if (sec) item.durationSec = sec;
+  if (sec) { item.durationSec = sec; item.badge = clockBadge(sec); }
   if (norm(author)) item.author = { id: `a:${author}`, name: norm(author) };
   return item;
 }
@@ -73,6 +74,14 @@ function searchAll(rows, normed, query) {
   }
   hits.sort((a, b) => b.total - a.total || a.order - b.order);
   return hits.map(h => h.row);
+}
+
+function clockBadge(seconds) {
+  if (!Number.isSafeInteger(seconds) || seconds <= 0) return '';
+  const h = Math.floor(seconds / 3600);
+  if (h > 99) return seconds <= 9999999 ? seconds + '秒' : '';
+  const mm = String(Math.floor(seconds / 60) % 60).padStart(2, '0');
+  return (h ? h + ':' : '') + mm + ':' + String(seconds % 60).padStart(2, '0');
 }
 
 export default hg => {
@@ -161,7 +170,7 @@ export default hg => {
       const title = norm(card.first('h3.title a') && card.first('h3.title a').text()) || norm(img && img.attr('alt'));
       const item = { id, title, type: 'short', cover: norm(img && img.attr('src')) || coverOf(id) };
       const sec = durationSec(card.first('span.duration') && card.first('span.duration').text());
-      if (sec) item.durationSec = sec;
+      if (sec) { item.durationSec = sec; item.badge = clockBadge(sec); }
       const nick = norm(card.first('a.nickname') && card.first('a.nickname').text()).replace(/^@+/, '').trim();
       if (nick) item.author = { id: `a:${nick}`, name: nick };
       return item;

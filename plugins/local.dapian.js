@@ -3,7 +3,7 @@
 export const meta = {
   id: 'local.dapian',
   name: '大片网',
-  version: '0.1.3',
+  version: '0.1.4',
   protocol: 1,
   author: 'HPP 实测',
   description: 'mxpro 模板点播源，两条播放线路，播放地址需 base64 + URL 解码',
@@ -11,6 +11,46 @@ export const meta = {
 };
 
 const BASE = 'https://www.77dpw.vip';
+
+function cardCount(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+$/.test(value.trim()))) return 0;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+
+function countBadge(prefix, n) {
+  if (!n) return '';
+  const full = prefix + ' ' + n + ' 集';
+  const compact = prefix + n + '集';
+  return full.length <= 8 ? full : compact.length <= 8 ? compact : '';
+}
+
+function cardProgress(row) {
+  const s = String(row.vod_remarks || '').trim();
+  const full = /^(?:全|共)\s*([1-9]\d{0,4})\s*集$/.exec(s)
+    || /^(?:第\s*)?([1-9]\d{0,4})\s*集\s*(?:全|已完结|完结)$/.exec(s);
+  if (full) return { total: Number(full[1]) };
+  const progress = /^(?:更新至|更新到|更至|已更新)\s*(?:第\s*)?([1-9]\d{0,4})\s*集$/.exec(s);
+  if (progress) return { progress: Number(progress[1]) };
+  const latest = /^第\s*([1-9]\d{0,4})\s*集$/.exec(s);
+  if (latest) return { latest: Number(latest[1]) };
+  return {};
+}
+
+function cardTotal(row) {
+  const f = cardProgress(row), total = cardCount(row.vod_total);
+  if (f.total) return f.total;
+  // 备注给出进度/最新集时，总集数必须能容纳它，否则保留原备注。
+  if (f.latest || f.progress) return total >= (f.latest || f.progress) ? total : 0;
+  return total;
+}
+
+function cardBadge(row) {
+  const f = cardProgress(row), total = cardTotal(row), remark = String(row.vod_remarks || '').trim();
+  if (total > 1) return countBadge('共', total);
+  if (f.progress > 1) return countBadge('更至', f.progress);
+  return remark ? remark.slice(0, 8) : undefined;
+}
 
 export default function (hg) {
   const fail = (code, msg, extra) => { throw new hg.PluginError(code, msg, extra); };
@@ -56,10 +96,10 @@ export default function (hg) {
     title: String(row.vod_name || '').trim(),
     type: TYPE[Number(row.type_id_1) || Number(row.type_id)] || 'other',
     cover: img(row.vod_pic),
-    badge: row.vod_remarks ? String(row.vod_remarks).slice(0, 8) : undefined,
+    badge: cardBadge(row),
     score: (() => { const s = num(row.vod_score); return s && s > 0 && s <= 10 ? s : undefined; })(),
     year: num(String(row.vod_year || '').slice(0, 4)),
-    totalEpisodes: num(row.vod_total) || undefined,
+    totalEpisodes: cardTotal(row) || undefined,
     description: row.vod_blurb ? String(row.vod_blurb) : undefined,
   });
 

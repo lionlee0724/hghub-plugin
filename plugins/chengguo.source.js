@@ -1,7 +1,7 @@
 export const meta = {
   id: 'chengguo.source',
   name: '橙果短剧',
-  version: '1.0.4',
+  version: '1.0.5',
   protocol: 1,
   kind: 'source',
   description: '橙果短剧（chengguodj.com）：首页分区、五个频道分页、搜索、详情与 HLS 直连；接口走 AES+签名，插件内自解。',
@@ -55,6 +55,27 @@ function coverURL(input) {
   } catch {
     return null;
   }
+}
+
+function cardCount(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+$/.test(value.trim()))) return 0;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+
+function countBadge(prefix, n) {
+  if (!n) return '';
+  const full = prefix + ' ' + n + ' 集';
+  const compact = prefix + n + '集';
+  return full.length <= 8 ? full : compact.length <= 8 ? compact : '';
+}
+
+function setCardBadge(item, label) {
+  if (!label) return;
+  if (item.badge && item.badge !== label && !(item.tags || []).includes(item.badge)) {
+    item.tags = [item.badge].concat(item.tags || []).slice(0, 20);
+  }
+  item.badge = label;
 }
 
 export default hg => {
@@ -174,10 +195,13 @@ export default hg => {
     if (intro) item.description = intro.slice(0, 2000);
     const channel = row.channel || row.line;
     if (channel && channel.name) item.badge = trim(channel.name).slice(0, 8);
-    const total = Number(row.total_episode_count);
-    if (Number.isInteger(total) && total > 0) item.totalEpisodes = total;
-    const published = Number(row.published_episode_count);
-    if (Number.isInteger(published) && published > 0) item.episodeCount = published;
+    // 首页和分类的 total 字段在连载中是当前库存，不是最终集数。
+    const total = cardCount(row.total_episode_count) || cardCount(row.total_episodes);
+    const published = cardCount(row.published_episode_count);
+    const latest = cardCount(row.latest_episode_number);
+    const finished = (row.serial_status || row.status) === 'completed';
+    if (published) item.episodeCount = published;
+    if (finished && total && total >= published && total >= latest) item.totalEpisodes = total;
     const tags = [];
     if (Array.isArray(row.tags)) {
       for (const t of row.tags) {
@@ -186,6 +210,11 @@ export default hg => {
       }
     }
     if (tags.length) item.tags = tags.slice(0, 20);
+    if (item.totalEpisodes > 1) setCardBadge(item, countBadge('共', total));
+    else if (!item.totalEpisodes) {
+      if (published && published !== latest) setCardBadge(item, countBadge('已更', published));
+      else if (latest) setCardBadge(item, countBadge('更至', latest));
+    }
     return item;
   }
 
@@ -331,7 +360,6 @@ export default hg => {
         }
         if (!episodes.length) throw new hg.PluginError('CONTENT_LOCKED', '这部剧还没有可播放的分集');
         detail.playlists = [{ id: 'main', label: '正片', kind: 'main', episodes }];
-        if (Number.isInteger(Number(data.total_episode_count))) detail.totalEpisodes = Number(data.total_episode_count);
         detail.episodeCount = episodes.length;
         return detail;
       },

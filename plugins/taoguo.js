@@ -1,4 +1,4 @@
-// HPP 插件：桃果（lujj31.buzz）——MacCMS 模板站
+﻿// HPP 插件：桃果（lujj31.buzz）——MacCMS 模板站
 // 站点关掉了 api.php 的 JSON 采集接口（返回 "closed"），改用：
 //   列表  /index.php/ajax/data?mid=1&tid=&page=N&limit=20
 //   详情  /index.php/vod/detail/id/<id>.html
@@ -8,7 +8,7 @@
 export const meta = {
   id: 'taoguo',
   name: '桃果',
-  version: '0.1.3',
+  version: '0.1.4',
   protocol: 1,
   description: '桃果（lujj31.buzz）：MacCMS 页面站，分类、列表、搜索、详情与 m3u8 直连播放。',
   author: 'lionlee0724',
@@ -28,11 +28,47 @@ const DETAIL_RE = /\/vod\/detail\/id\/(\d+)\.html/;
 const PLAY_RE = /^(?:\/index\.php)?\/vod\/play\/id\/(\d+)\/sid\/(\d+)\/nid\/(\d+)\.html$/;
 const PLAY_RE_ALT = /^(?:\/index\.php)?\/vodplay\/(\d+)-(\d+)-(\d+)\.html$/;
 
+function durationSec(text) {
+  const m = /^(\d{1,3}):([0-5]\d)(?::([0-5]\d))?$/.exec(String(text || '').trim());
+  if (!m) return undefined;
+  return m[3] === undefined ? Number(m[1]) * 60 + Number(m[2])
+    : Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+}
+
+function clockBadge(seconds) {
+  if (!Number.isSafeInteger(seconds) || seconds <= 0) return '';
+  const h = Math.floor(seconds / 3600);
+  if (h > 99) return seconds <= 9999999 ? seconds + '秒' : '';
+  const mm = String(Math.floor(seconds / 60) % 60).padStart(2, '0');
+  return (h ? h + ':' : '') + mm + ':' + String(seconds % 60).padStart(2, '0');
+}
+
+function cardCount(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+$/.test(value.trim()))) return 0;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+
+function countBadge(prefix, n) {
+  if (!n) return '';
+  const full = prefix + ' ' + n + ' 集';
+  const compact = prefix + n + '集';
+  return full.length <= 8 ? full : compact.length <= 8 ? compact : '';
+}
+
+function setCardBadge(item, label) {
+  if (!label) return;
+  if (item.badge && item.badge !== label && !(item.tags || []).includes(item.badge)) {
+    item.tags = [item.badge].concat(item.tags || []).slice(0, 20);
+  }
+  item.badge = label;
+}
+
 export default function (hg) {
   function origin() {
     const cur = hg.endpoint && hg.endpoint.current;
-    if (cur && typeof cur.url === 'string' && cur.url) return cur.url.replace(/\/$/, '');
-    return SITE;
+    const selected = cur && typeof cur.url === 'string' && cur.url.replace(/\/$/, '');
+    return !selected || selected.toLowerCase() === 'https://www.lujj31.buzz' ? SITE : selected;
   }
 
   function fail(code, message, extra) {
@@ -88,50 +124,45 @@ export default function (hg) {
     return id;
   }
 
-  async function fetchText(path, ctx, expectJson) {
+  function checkCancelled(ctx, error) {
+    if (error && error.code === 'CANCELLED') throw error;
+    if (ctx && ctx.signal && ctx.signal.aborted) fail('CANCELLED', '请求已取消');
+  }
+
+  // 只在列表传输故障或数据格式变化时使用本站公开列表，不重试权限、限流、取消。
+  function mayUseWeb(error) {
+    return error && ['NETWORK', 'NETWORK_ERROR', 'TIMEOUT', 'ECONNRESET', 'UND_ERR_CONNECT_TIMEOUT',
+      'UPSTREAM_CHANGED'].includes(error.code);
+  }
+
+  async function fetchText(path, ctx, expectJson, listRead) {
+    checkCancelled(ctx);
+    const url = path.startsWith('http') ? path : origin() + path;
     const res = await hg.http.fetch({
-      url: path.startsWith('http') ? path : origin() + path,
+      url,
       headers: {
-        'User-Agent': UA,
-        Referer: origin() + '/',
+        'User-Agent': UA, Referer: origin() + '/',
         Accept: expectJson ? 'application/json, text/plain, */*' : 'text/html,application/xhtml+xml',
       },
-      responseType: expectJson ? 'json' : 'text',
-      timeoutMs: 18000,
-      retry: 1,
+      responseType: 'text', timeoutMs: listRead ? 8000 : 18000, retry: listRead ? 0 : 1,
       signal: ctx && ctx.signal,
     });
+    checkCancelled(ctx);
     if (res.status === 404) fail('NOT_FOUND', '内容不存在或已下架');
     if (!res.ok) fail(res.status === 429 ? 'RATE_LIMITED' : 'UPSTREAM_ERROR', '站点返回 ' + res.status);
+    if (listRead && !expectJson && res.url) {
+      const actual = new URL(res.url), wanted = new URL(url);
+      if (actual.origin !== wanted.origin || actual.pathname !== wanted.pathname) {
+        fail('UPSTREAM_CHANGED', '站点返回了其他栏目的页面');
+      }
+    }
     return res.data;
   }
 
-  function sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-  }
-
-  // 站点偶发返回「检测中 / 跳转中」的 JS 挑战页（HTTP 200 + HTML），等一会儿换会话重取
   async function fetchJson(path, ctx) {
-    let lastText = '';
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      let text = '';
-      try {
-        text = str(await fetchText(path, ctx, false));
-      } catch (error) {
-        // 连接被重置、超时同样纳入重试；4 次仍失败才抛出
-        if (attempt >= 3) throw error;
-        await sleep(1500 + attempt * 1500);
-        continue;
-      }
-      lastText = text;
-      const first = text.charAt(0);
-      if (first === '{' || first === '[') {
-        try { return JSON.parse(text); } catch (error) { fail('UPSTREAM_CHANGED', '接口返回的不是有效 JSON'); }
-      }
-      if (attempt < 3) await sleep(1500 + attempt * 1500);
-    }
-    const hint = lastText.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
-    fail('UPSTREAM_ERROR', hint ? '站点返回验证页：' + hint : '接口无响应');
+    const text = str(await fetchText(path, ctx, true, true));
+    try { return JSON.parse(text); }
+    catch (_) { fail('UPSTREAM_CHANGED', '接口没有返回列表数据'); }
   }
 
   function absUrl(href) {
@@ -151,6 +182,19 @@ export default function (hg) {
     if (cover) item.cover = cover;
     const remark = str(row.vod_remarks);
     if (remark) item.badge = remark.slice(0, 8);
+    const total = cardCount(row.vod_total), serial = cardCount(row.vod_serial);
+    const hint = /^(?:第|更新至|更至)\s*([1-9]\d{0,4})\s*集$/.exec(remark);
+    const progress = Math.max(serial, hint ? Number(hint[1]) : 0);
+    if (total > 1 && total >= progress) {
+      item.type = 'series'; item.totalEpisodes = total;
+      setCardBadge(item, countBadge('共', total));
+    } else if (progress > 1) {
+      item.type = 'series'; item.episodeCount = progress;
+      setCardBadge(item, countBadge('更至', progress));
+    } else if (total === 1 && String(row.vod_isend) === '1' && !/集/.test(remark)) {
+      const sec = durationSec(row.vod_duration);
+      if (sec) { item.durationSec = sec; setCardBadge(item, clockBadge(sec)); }
+    }
     const pub = num(row.vod_time);
     if (pub) item.publishedAt = pub > 1e12 ? pub : pub * 1000;
     return item;
@@ -173,17 +217,15 @@ export default function (hg) {
       `/index.php/ajax/data?mid=1&tid=${encodeURIComponent(tid || '')}&page=${page}&limit=24`,
       ctx,
     );
-    const list = Array.isArray(data && data.list) ? data.list : [];
+    if (!Array.isArray(data && data.list)) fail('UPSTREAM_CHANGED', '接口缺少列表');
+    const list = data.list;
     const pageCount = num(data && data.pagecount) || 0;
-    return { items: itemsOf(list), next: pageCount > page ? String(page + 1) : null };
+    return { items: itemsOf(list), next: list.length && pageCount > page ? String(page + 1) : null };
   }
 
   // 首页导航里的真实分类：名称取 <a> 文本，id 用作列表页的 tid
   let catsCache = null;
-  async function readCategories(ctx) {
-    if (catsCache && Date.now() - catsCache.at < 600000) return catsCache.list;
-    const html = str(await fetchText('/', ctx, false));
-    const doc = hg.html.parse(html);
+  function categoriesOf(doc) {
     const list = [];
     const loose = [];
     const seen = new Set();
@@ -202,9 +244,85 @@ export default function (hg) {
       (bad.test(label) ? loose : list).push({ id: m[1], label });
     }
     const out = list.length ? list : loose;
-    const result = out.length ? out.slice(0, 20) : [{ id: '1', label: '电影' }, { id: '2', label: '剧集' }];
-    catsCache = { at: Date.now(), list: result };
+    if (!out.length) fail('UPSTREAM_CHANGED', '网页没有可识别的分类');
+    const result = out.slice(0, 20);
+    catsCache = { at: Date.now(), origin: origin(), list: result };
     return result;
+  }
+
+  async function webDoc(path, ctx) {
+    return hg.html.parse(str(await fetchText(path, ctx, false, true)));
+  }
+
+  async function readCategories(ctx) {
+    checkCancelled(ctx);
+    if (catsCache && catsCache.origin === origin() && Date.now() - catsCache.at < 600000) return catsCache.list;
+    return categoriesOf(await webDoc('/', ctx));
+  }
+
+  function webItems(grid) {
+    const items = [], seen = new Set(), base = new URL(origin());
+    if (!grid) return items;
+    for (const card of grid.select('li.stui-vodlist__item')) {
+      const link = card.first('a.stui-vodlist__thumb');
+      if (!link) continue;
+      let u;
+      try { u = new URL(link.attr('href'), base); } catch (_) { continue; }
+      const m = /^\/(?:index\.php\/)?vod\/detail\/id\/(\d+)\.html$/.exec(u.pathname);
+      if (u.origin !== base.origin || u.username || u.password || !m || seen.has(m[1])) continue;
+      const heading = card.first('.stui-vodlist__title');
+      const title = str(heading && heading.text()) || str(link.attr('title'));
+      if (!title) continue;
+      const cover = absUrl(link.attr('data-original') || link.attr('data-src'));
+      items.push({ id: m[1], title, type: 'movie', ...(cover ? { cover } : {}) });
+      seen.add(m[1]);
+      if (items.length === 100) break;
+    }
+    return items;
+  }
+
+  function latestWeb(doc) {
+    const grids = doc.select('ul.stui-vodlist');
+    if (grids.length !== 1 || !doc.select('h3.title').some(h => /^最新(?:视频|影片|更新)$/.test(str(h.text())))) {
+      fail('UPSTREAM_CHANGED', '网页没有可识别的最新列表');
+    }
+    const items = webItems(grids[0]);
+    if (!items.length) fail('UPSTREAM_CHANGED', '网页列表没有作品');
+    return { items, next: null };
+  }
+
+  async function webCategory(tid, page, ctx) {
+    const prefix = '/index.php/vod/type/id/' + tid;
+    const doc = await webDoc(prefix + (page === 1 ? '' : '/page/' + page) + '.html', ctx);
+    const grids = doc.select('ul.stui-vodlist');
+    if (grids.length !== 1) fail('UPSTREAM_CHANGED', '未识别分类列表');
+    const items = webItems(grids[0]);
+    if (!items.length) fail('UPSTREAM_CHANGED', '分类列表没有作品');
+    const nextPath = prefix + '/page/' + (page + 1) + '.html';
+    const base = new URL(origin());
+    const next = doc.select('a[href]').some(a => {
+      if (!/^(?:下(?:一)?[页頁]|next)$/i.test(str(a.text())) && a.attr('rel') !== 'next') return false;
+      try {
+        const u = new URL(a.attr('href'), base);
+        return u.origin === base.origin && !u.username && !u.password && u.pathname === nextPath && !u.search;
+      } catch (_) { return false; }
+    });
+    return { items, next: next ? 'web:' + tid + ':' + (page + 1) : null };
+  }
+
+  async function listPage(tid, cursor, ctx) {
+    if (tid && !/^[1-9]\d{0,8}$/.test(tid)) fail('INVALID_ARGUMENT', '分类 ID 无效');
+    const web = /^web:([1-9]\d{0,8}):([1-9]\d{0,7})$/.exec(cursor);
+    if (web && tid === web[1]) return webCategory(tid, Number(web[2]), ctx);
+    if (cursor && !/^[1-9]\d{0,7}$/.test(cursor)) fail('INVALID_ARGUMENT', '分类游标无效');
+    const page = Number(cursor || 1);
+    try { return await ajaxList(tid, page, ctx); }
+    catch (error) {
+      checkCancelled(ctx, error);
+      // API 每页 10 项，网页每页 16 项。第二页起绝不跨来源续页。
+      if (page !== 1 || !mayUseWeb(error)) throw error;
+      return tid ? webCategory(tid, 1, ctx) : latestWeb(await webDoc('/', ctx));
+    }
   }
 
   return {
@@ -212,18 +330,35 @@ export default function (hg) {
 
     home: {
       async getSections(params, ctx) {
-        const latest = await ajaxList('', 1, ctx);
-        const sections = [];
-        if (latest.items.length) sections.push({ id: 'latest', title: '最新', layout: 'grid', items: latest.items });
-        const cats = await readCategories(ctx).catch(() => []);
-        for (const cat of cats.slice(0, 2)) {
-          try {
-            const page = await ajaxList(cat.id, 1, ctx);
-            if (page.items.length) sections.push({ id: 'tid:' + cat.id, title: cat.label, layout: 'row', items: page.items });
-          } catch (_) { /* 单分区失败忽略 */ }
+        const [data, web] = await Promise.allSettled([ajaxList('', 1, ctx), webDoc('/', ctx)]);
+        if (data.status === 'rejected') {
+          checkCancelled(ctx, data.reason);
+          if (!mayUseWeb(data.reason)) throw data.reason;
         }
-        if (!sections.length) fail('UPSTREAM_CHANGED', '首页没有取到内容');
+        if (web.status === 'rejected') checkCancelled(ctx, web.reason);
+        const apiOK = data.status === 'fulfilled' && data.value.items.length > 0;
+        if (!apiOK && web.status === 'rejected') throw web.reason;
+        const latest = apiOK ? data.value : latestWeb(web.value);
+        const sections = [{ id: 'latest', title: '最新', layout: 'grid', items: latest.items, more: !!latest.next }];
+        if (apiOK && web.status === 'fulfilled') {
+          let cats = [];
+          try { cats = categoriesOf(web.value); } catch (error) { checkCancelled(ctx, error); }
+          const rows = await Promise.all(cats.slice(0, 2).map(async cat => {
+            try {
+              const page = await listPage(cat.id, '', ctx);
+              return page.items.length ? { id: 'tid:' + cat.id, title: cat.label, layout: 'row',
+                items: page.items, more: !!page.next } : null;
+            } catch (error) { checkCancelled(ctx, error); return null; }
+          }));
+          sections.push(...rows.filter(Boolean));
+        }
+        checkCancelled(ctx);
         return { items: sections, next: null };
+      },
+      listSection(params, ctx) {
+        const id = str(params.sectionId), m = /^tid:([1-9]\d{0,8})$/.exec(id);
+        if (id !== 'latest' && !m) fail('INVALID_ARGUMENT', '分区 ID 无效');
+        return listPage(m ? m[1] : '', str(params.cursor), ctx);
       },
     },
 
@@ -234,8 +369,7 @@ export default function (hg) {
 
       async list(params, ctx) {
         const tid = str(params && params.categoryId);
-        const page = Math.max(1, parseInt(str(params && params.cursor) || '1', 10) || 1);
-        return ajaxList(tid, page, ctx);
+        return listPage(tid, str(params && params.cursor), ctx);
       },
     },
 
